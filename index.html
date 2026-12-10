@@ -327,6 +327,9 @@
         color:var(--terra);font-size:.9rem;font-weight:600;line-height:1.55;
       }
       .confirm-wa-note{margin-top:10px;font-size:.85rem;line-height:1.55;color:var(--dim)}
+/* Enquanto a confirmação estiver visível, o formulário "Sua encomenda" fica oculto. */
+#sua-encomenda.confirm-visible>:not(#order-confirm){display:none}
+.btn-new-order{display:block;width:100%;margin-top:16px;padding:12px 16px;border:2px solid var(--accent);border-radius:999px;background:transparent;color:var(--accent);font-size:1rem;font-weight:700;cursor:pointer}
 
       /* ---------- Rodapé e barra fixa ---------- */
       .foot{padding:14px 0 4px;text-align:center;font-size:.75rem;color:var(--dim)}
@@ -538,7 +541,7 @@
 
           <p class="confirm-warn" id="confirm-warn" hidden>Aviso: não foi possível salvar o pedido no sistema, mas ele foi para o WhatsApp — confira a conversa com a Selma para confirmar sua encomenda.</p>
 
-          <p class="confirm-wa-note">Se o WhatsApp ainda não abriu ou você voltou para esta página sem enviar, toque novamente em “Enviar pedido no WhatsApp” acima e, na conversa, toque em <strong>Enviar</strong> para concluir.</p>
+          <p class="confirm-wa-note">Se o WhatsApp ainda não abriu ou você voltou para esta página sem enviar, toque novamente em “Enviar pedido no WhatsApp” acima e, na conversa, toque em <strong>Enviar</strong> para concluir.</p> <button type="button" class="btn-new-order" id="btn-new-order">Fazer novo pedido</button>
         </section>
 
         <p class="send-note">Ao tocar no botão, o WhatsApp abre com seu pedido já escrito para Selma (11 96309-6822) — confira e toque em <strong>Enviar</strong> no WhatsApp para concluir a encomenda. O pagamento é via Pix, combinado na conversa.</p>
@@ -842,6 +845,7 @@
          bloqueia o envio: se falhar, o WhatsApp abre do mesmo jeito e a
          cliente vê só o aviso de que não foi possível salvar. */
       var ORDER_ENDPOINT = "/api/receive-order";
+var LAST_ORDER_KEY = "cantinho-monteiro-ultimo-pedido";
       var savePending = false;
       var lastOrderSnapshot = null;
       var orderPlaced = false;
@@ -863,6 +867,7 @@
           }),
           total: cartTotal(),
           name: byId("f-name").value.trim(),
+  whatsapp: byId("f-phone").value.trim(),
           type: type,
           typeLabel: type === "entrega" ? "Entrega" : "Retirada",
           date: byId("f-date").value,
@@ -886,6 +891,7 @@
         byId("confirm-total").textContent = formatBRL(snap.total);
         var details = "";
         if (snap.name) details += '<p><strong>Nome:</strong> <span>' + esc(snap.name) + '</span></p>';
+      if (snap.whatsapp) details += '<p><strong>WhatsApp:</strong> <span>' + esc(snap.whatsapp) + '</span></p>';
         if (snap.dateLabel) details += '<p><strong>Data:</strong> <span>' + esc(snap.dateLabel) + '</span></p>';
         details += '<p><strong>Horário:</strong> <span>' + esc(snap.timeLabel) + '</span></p>';
         details += '<p><strong>' + esc(snap.typeLabel) + '</strong>' + (snap.type === "entrega" && snap.address ? '<br /><strong>Endereço:</strong> <span>' + esc(snap.address) + '</span>' : '') + '</p>';
@@ -896,9 +902,28 @@
         if (reg) { reg.hidden = false; reg.textContent = "Registrando seu pedido…"; reg.className = "confirm-reg pending"; }
         var warn = byId("confirm-warn");
         if (warn) warn.hidden = true;
-        panel.hidden = false;
+        var orderSection = byId("sua-encomenda");
+  if (orderSection) { orderSection.hidden = false; orderSection.classList.add("confirm-visible"); }
+  panel.hidden = false;
       }
-      function updateConfirmationSaveState(ok) {
+      /* Último pedido registrado: fica salvo no navegador para que a confirmação continue visível se a página recarregar ao voltar do WhatsApp. */
+function saveLastOrder() {
+  if (!lastOrderSnapshot) return;
+  try { localStorage.setItem(LAST_ORDER_KEY, JSON.stringify(lastOrderSnapshot)); } catch (e) {}
+}
+function restoreLastOrder() {
+  var saved = null;
+  try { saved = localStorage.getItem(LAST_ORDER_KEY); } catch (e) { return; }
+  if (!saved) return;
+  var snap = null;
+  try { snap = JSON.parse(saved); } catch (e) { return; }
+  if (!snap || !snap.items || !snap.items.length) return;
+  orderPlaced = true;
+  lastSaveState = true;
+  renderConfirmation(snap);
+  updateConfirmationSaveState(true);
+}
+function updateConfirmationSaveState(ok) {
         lastSaveState = ok;
         var reg = byId("confirm-reg");
         var warn = byId("confirm-warn");
@@ -965,6 +990,7 @@
             showSaveStatus(false, warnMsg);
           } else {
             showSaveStatus(true, "Pedido salvo!");
+      saveLastOrder();
           }
         }).catch(function () {
           savePending = false;
@@ -1004,7 +1030,28 @@
         }, 1800);
         window.location.href = appUrl;
       });
-      /* Ao voltar do WhatsApp para esta página, garante que a seção
+      var newOrderBtn = byId("btn-new-order");
+if (newOrderBtn) newOrderBtn.addEventListener("click", function () {
+  try { localStorage.removeItem(LAST_ORDER_KEY); } catch (e) {}
+  lastOrderSnapshot = null;
+  lastSaveState = null;
+  orderPlaced = false;
+  var panel = byId("order-confirm");
+  if (panel) panel.hidden = true;
+  var section = byId("sua-encomenda");
+  if (section) section.classList.remove("confirm-visible");
+  var nameEl = byId("f-name"); if (nameEl) nameEl.value = "";
+  var phoneEl = byId("f-phone"); if (phoneEl) phoneEl.value = "";
+  var addrEl = byId("f-address"); if (addrEl) addrEl.value = "";
+  var notesEl = byId("f-notes"); if (notesEl) notesEl.value = "";
+  var typeEl = byId("f-type"); if (typeEl) typeEl.value = "entrega";
+  var addrWrap = byId("address-wrap"); if (addrWrap) addrWrap.hidden = false;
+  var dateEl = byId("f-date"); if (dateEl) dateEl.value = todayStr();
+  var timeEl = byId("f-time"); if (timeEl) timeEl.value = "";
+  renderCart();
+});
+
+/* Ao voltar do WhatsApp para esta página, garante que a seção
          "Sua encomenda" e o painel de confirmação continuam visíveis,
          com o estado do salvamento exatamente como ele ficou. */
       function ensureOrderSectionVisible() {
@@ -1055,7 +1102,8 @@
         byId("f-date").value = todayStr();
         renderMenu();
         renderCart();
-      })();
+        restoreLastOrder();
+})();
     </script>
   </body>
 </html>
