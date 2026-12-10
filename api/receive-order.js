@@ -43,12 +43,14 @@ module.exports = async (req, res) => {
       }),
     });
     const text = await r.text();
+    console.log('receive-order system status:', r.status);
     let data = null;
     try { data = JSON.parse(text); } catch (e) {}
     if (!r.ok) return res.status(502).json({ ok: false, error: 'system_error', status: r.status });
     if (data && data.ok === false) return res.status(502).json({ ok: false, error: 'system_rejected' });
     return res.status(200).json({ ok: true });
   } catch (e) {
+    console.error('receive-order error:', e && e.message ? e.message : e, e && e.cause ? e.cause : '');
     return res.status(500).json({ ok: false, error: 'server_error' });
   }
 };
