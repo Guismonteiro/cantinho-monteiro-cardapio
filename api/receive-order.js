@@ -1,9 +1,11 @@
 // api/receive-order.js
-// Recebe o pedido da página pública e repassa ao sistema Cantinho Monteiro.
-// A chave da loja fica guardada como variável de ambiente ORDER_KEY no Vercel —
-// ela NUNCA aparece no código da página pública.
-const SYSTEM_ACTIONS_URL = 'https://66deca81-b899-46af-87d0-d0c6000a6103.metaaivm.com/spaces/v2/cantinho-monteiro/actions';
-const PUBLIC_ORIGIN = 'https://cantinho-monteiro-cardapio.vercel.app';
+// Recebe o pedido da página pública e guarda num repositório privado do GitHub.
+// O sistema Cantinho Monteiro sincroniza esses arquivos para Pedidos.
+// Segredos (nunca no código): GITHUB_TOKEN (PAT com contents read+write no repo de pedidos)
+// e ORDERS_REPO (ex.: "Guismonteiro/cantinho-monteiro-pedidos").
+const ORDERS_REPO = process.env.ORDERS_REPO || '';
+const GITHUB_TOKEN = process.env.GITHUB_TOKEN || '';
+const GITHUB_API = 'https://api.github.com';
 module.exports = async (req, res) => {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
@@ -18,39 +20,48 @@ module.exports = async (req, res) => {
       qty: Math.max(1, Math.min(99, parseInt(it.quantidade, 10) || 1)),
       unitPriceCents: it.preco == null ? null : parseInt(it.preco, 10),
     }));
-    const args = {
-      key: process.env.ORDER_KEY,
-      origin: PUBLIC_ORIGIN,
-      customerName: String(body.nome || '').slice(0, 80),
-      deliveryDate: body.data,
+    const customerName = String(body.nome || '').slice(0, 80);
+    const deliveryDate = body.data;
+    if (!customerName || !deliveryDate || !items.length) {
+      return res.status(400).json({ ok: false, error: 'invalid_order' });
+    }
+    if (!GITHUB_TOKEN || !ORDERS_REPO) {
+      return res.status(500).json({ ok: false, error: 'missing_config' });
+    }
+    const id = 'pub-' + new Date().toISOString().slice(0, 10).replace(/-/g, '') + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+    const order = {
+      id,
+      source: 'vercel',
+      createdAt: new Date().toISOString(),
+      customerName,
+      customerPhone: '',
+      deliveryDate,
       deliveryTime: body.horario || '',
       deliveryType: body.tipo === 'entrega' ? 'entrega' : 'retirada',
       address: body.endereco || '',
       notes: body.observacoes || '',
       items,
     };
-    if (!args.key) return res.status(500).json({ ok: false, error: 'missing_key' });
-    if (!args.customerName || !args.deliveryDate || !args.items.length) {
-      return res.status(400).json({ ok: false, error: 'invalid_order' });
-    }
-    const r = await fetch(SYSTEM_ACTIONS_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-      body: JSON.stringify({
-        action: 'receivePublicOrder',
-        args,
-        actionCallId: 'vercel-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
-      }),
+    const path = 'data/orders/' + id + '.json';
+    const content = Buffer.from(JSON.stringify(order, null, 2), 'utf8').toString('base64');
+    const r = await fetch(GITHUB_API + '/repos/' + ORDERS_REPO + '/contents/' + path, {
+      method: 'PUT',
+      headers: {
+        'Accept': 'application/vnd.github+json',
+        'Authorization': 'Bearer ' + GITHUB_TOKEN,
+        'Content-Type': 'application/json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'cantinho-monteiro-cardapio',
+      },
+      body: JSON.stringify({ message: 'Novo pedido ' + id, content }),
     });
-    const text = await r.text();
-    console.log('receive-order system status:', r.status);
-    let data = null;
-    try { data = JSON.parse(text); } catch (e) {}
-    if (!r.ok) return res.status(502).json({ ok: false, error: 'system_error', status: r.status });
-    if (data && data.ok === false) return res.status(502).json({ ok: false, error: 'system_rejected' });
-    return res.status(200).json({ ok: true });
+    if (!r.ok) {
+      console.error('receive-order github error:', r.status, await r.text());
+      return res.status(502).json({ ok: false, error: 'store_error' });
+    }
+    return res.status(200).json({ ok: true, id });
   } catch (e) {
-    console.error('receive-order error:', e && e.message ? e.message : e, e && e.cause ? e.cause : '');
+    console.error('receive-order error:', e && e.message ? e.message : e);
     return res.status(500).json({ ok: false, error: 'server_error' });
   }
 };
