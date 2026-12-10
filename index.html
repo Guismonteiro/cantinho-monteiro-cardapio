@@ -725,6 +725,27 @@
       byId("btn-view-cart").addEventListener("click", function () {
         byId("sua-encomenda").scrollIntoView({ behavior: "smooth", block: "start" });
       });
+      /* Enviar: tenta abrir o aplicativo do WhatsApp (deep link
+         whatsapp://send). Se o app não estiver instalado — a página
+         continua visível e em foco — cai para o WhatsApp Web (wa.me),
+         que é também o href do botão para quem abrir o link de outro jeito. */
+      byId("btn-send").addEventListener("click", function (e) {
+        e.preventDefault();
+        var text = encodeURIComponent(orderText());
+        var appUrl = "whatsapp://send?phone=" + WA_PHONE + "&text=" + text;
+        var webUrl = "https://wa.me/" + WA_PHONE + "?text=" + text;
+        var appOpened = false;
+        function markOpened() { appOpened = true; }
+        function onVisibility() { if (document.hidden) markOpened(); }
+        window.addEventListener("blur", markOpened);
+        document.addEventListener("visibilitychange", onVisibility);
+        window.setTimeout(function () {
+          window.removeEventListener("blur", markOpened);
+          document.removeEventListener("visibilitychange", onVisibility);
+          if (!appOpened) window.location.href = webUrl;
+        }, 1800);
+        window.location.href = appUrl;
+      });
       byId("how-toggle").addEventListener("click", function () {
         var body = byId("how-body");
         var open = body.hidden;
