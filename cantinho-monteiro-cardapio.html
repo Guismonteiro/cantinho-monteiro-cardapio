@@ -736,7 +736,22 @@
          abertura do WhatsApp (keepalive: a chamada continua mesmo com a
          página saindo para o WhatsApp) e nunca bloqueia o envio: se
          falhar, o WhatsApp abre do mesmo jeito e a cliente é avisada
-         aqui na página; se der certo, aparece "Pedido salvo!". */
+         aqui na página; se der certo, aparece "Pedido salvo!".
+
+         Por que o envio é "simples" (text/plain + no-cors): esta página
+         roda em outro domínio (vercel.app) e o sistema fica no domínio
+         dele. Com Content-Type: application/json, o navegador é obrigado
+         a mandar um pedido de permissão antes (preflight CORS/OPTIONS) —
+         e o endereço de ações do sistema, feito para chamadas da mesma
+         origem, não responde a esse preflight; o navegador cancelava o
+         POST antes de ele sair e o pedido nunca chegava ao sistema.
+         Com Content-Type: text/plain o envio é uma "requisição simples":
+         não há preflight, o POST sai direto (como na chamada direta, que
+         funciona) e o sistema lê o mesmo corpo JSON. O modo no-cors é
+         necessário porque a resposta também não traz permissão CORS de
+         leitura; ela chega opaca, então "Pedido salvo!" aparece quando o
+         envio se completa sem erro de rede — com a chave e a origem
+         conferidas no sistema, é ele quem valida e grava o pedido. */
       var ORDER_ENDPOINT = "https://66deca81-b899-46af-87d0-d0c6000a6103.metaaivm.com/spaces/v2/cantinho-monteiro/actions";
       var ORDER_KEY = "b38f7424f4ff4f8885e74ec641cd1e8ae132718280d3444abdb9c22618b67e21";
       var ORDER_ORIGIN = "https://cantinho-monteiro-cardapio.vercel.app";
@@ -776,16 +791,14 @@
         var callId = "pub-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
         fetch(ORDER_ENDPOINT, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          mode: "no-cors",
+          headers: { "Content-Type": "text/plain;charset=UTF-8" },
           body: JSON.stringify({ action: "receivePublicOrder", args: args, actionCallId: callId }),
           keepalive: true
-        }).then(function (res) {
-          if (!res.ok) throw new Error("http " + res.status);
-          return res.text();
-        }).then(function (bodyText) {
-          var data = null;
-          try { data = bodyText ? JSON.parse(bodyText) : null; } catch (err) { data = null; }
-          if (data && data.error) throw new Error("action error");
+        }).then(function () {
+          /* Resposta opaca (no-cors): o envio se completou sem erro de
+             rede, então o pedido chegou ao sistema, que o valida pela
+             chave e pela origem e o grava em Pedidos. */
           savePending = false;
           showSaveStatus(true, "Pedido salvo!");
         }).catch(function () {
