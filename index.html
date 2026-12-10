@@ -266,6 +266,68 @@
       .save-status.ok{color:var(--accent)}
       .save-status.err{color:var(--terra)}
 
+      /* ---------- Confirmação do pedido ---------- */
+      .confirm-panel{
+        margin-top:16px;border:2px solid var(--accent);border-radius:18px;
+        background:var(--surface);box-shadow:0 6px 24px rgba(38,48,31,.12);
+        padding:20px 16px 16px;text-align:left;overflow:hidden;
+      }
+      .confirm-head{display:flex;gap:12px;align-items:flex-start}
+      .confirm-icon{
+        flex:none;width:52px;height:52px;border-radius:50%;
+        background:var(--accent);color:var(--on-accent);
+        display:flex;align-items:center;justify-content:center;
+      }
+      .confirm-title{
+        font-family:Georgia,"Times New Roman",serif;
+        font-size:1.35rem;font-weight:700;line-height:1.2;margin:2px 0 0;color:var(--text);
+      }
+      .confirm-subtitle{font-size:.9rem;line-height:1.5;color:var(--dim);margin:4px 0 0}
+      .confirm-reg{
+        display:inline-flex;align-items:center;gap:6px;margin-top:10px;
+        background:var(--accent-soft);color:var(--accent);
+        border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);
+        font-size:.875rem;font-weight:700;line-height:1.3;
+        padding:7px 10px;border-radius:999px;
+      }
+      .confirm-reg.pending{background:var(--surface-alt);color:var(--dim);border-color:var(--border);font-weight:600}
+      .confirm-summary{
+        margin-top:16px;border-top:1px solid var(--border);border-bottom:1px solid var(--border);
+        padding:14px 0;
+      }
+      .confirm-summary h3{
+        font-family:Georgia,"Times New Roman",serif;font-size:1rem;font-weight:700;margin:0 0 10px;
+      }
+      .confirm-items{list-style:none;margin:0;padding:0;display:grid;gap:7px}
+      .confirm-items li{display:flex;justify-content:space-between;gap:12px;font-size:.95rem;line-height:1.45}
+      .confirm-items .ci-qty-name{min-width:0;overflow-wrap:break-word}
+      .confirm-items .ci-qty-name strong{color:var(--accent)}
+      .confirm-items .ci-line-total{font-weight:700;white-space:nowrap}
+      .confirm-total{
+        display:flex;justify-content:space-between;gap:12px;align-items:baseline;
+        margin-top:12px;font-family:Georgia,"Times New Roman",serif;
+        font-size:1.15rem;font-weight:700;
+      }
+      .confirm-details{margin:12px 0 0;display:grid;gap:6px;font-size:.925rem;line-height:1.55}
+      .confirm-details p{margin:0}
+      .confirm-details strong{color:var(--text)}
+      .confirm-details span{color:var(--dim)}
+      .confirm-pix{
+        margin-top:14px;border-radius:12px;padding:12px 14px;
+        background:color-mix(in srgb,var(--accent-soft) 75%,transparent);
+        font-size:.925rem;line-height:1.55;
+      }
+      .confirm-pix strong{color:var(--accent)}
+      .confirm-next{margin-top:14px;font-size:.95rem;line-height:1.6}
+      .confirm-next strong{color:var(--text)}
+      .confirm-warn{
+        margin-top:12px;border-radius:12px;padding:12px 14px;
+        background:color-mix(in srgb,var(--terra) 12%,var(--surface));
+        border:1px solid color-mix(in srgb,var(--terra) 35%,transparent);
+        color:var(--terra);font-size:.9rem;font-weight:600;line-height:1.55;
+      }
+      .confirm-wa-note{margin-top:10px;font-size:.85rem;line-height:1.55;color:var(--dim)}
+
       /* ---------- Rodapé e barra fixa ---------- */
       .foot{padding:14px 0 4px;text-align:center;font-size:.75rem;color:var(--dim)}
       .cart-spacer{height:96px}
@@ -447,6 +509,38 @@
           <span id="btn-send-label">Enviar pedido no WhatsApp 11 96309-6822</span>
         </a>
         <p class="save-status" id="save-status" role="status" hidden></p>
+
+        <section class="confirm-panel" id="order-confirm" hidden aria-label="Confirmação do pedido enviado">
+          <div class="confirm-head">
+            <span class="confirm-icon" aria-hidden="true">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none"><path d="M20 6.5 9.2 17.3 4 12.1" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <div style="min-width:0;flex:1">
+              <p class="confirm-title">Pedido enviado para a Selma!</p>
+              <p class="confirm-subtitle">Sua encomenda foi enviada pelo WhatsApp. Confira o resumo abaixo:</p>
+              <p class="confirm-reg pending" id="confirm-reg">Registrando seu pedido…</p>
+            </div>
+          </div>
+
+          <div class="confirm-summary">
+            <h3>Resumo do pedido</h3>
+            <ul class="confirm-items" id="confirm-items"></ul>
+            <div class="confirm-total"><span>Total</span><span id="confirm-total"></span></div>
+            <div class="confirm-details" id="confirm-details"></div>
+          </div>
+
+          <div class="confirm-pix">
+            <strong>Pagamento via Pix — aguardando pagamento.</strong><br />
+            A Selma combina os dados do Pix com você na conversa do WhatsApp. Seu pedido fica como <strong>aguardando pagamento via Pix</strong> até a confirmação.
+          </div>
+
+          <p class="confirm-next"><strong>O que acontece agora?</strong><br />A Selma vai confirmar sua encomenda no WhatsApp. É só acompanhar a conversa com ela por lá — ela confirma o pedido, o pagamento via Pix e avisa quando estiver pronto.</p>
+
+          <p class="confirm-warn" id="confirm-warn" hidden>Aviso: não foi possível salvar o pedido no sistema, mas ele foi para o WhatsApp — confira a conversa com a Selma para confirmar sua encomenda.</p>
+
+          <p class="confirm-wa-note">Se o WhatsApp ainda não abriu ou você voltou para esta página sem enviar, toque novamente em “Enviar pedido no WhatsApp” acima e, na conversa, toque em <strong>Enviar</strong> para concluir.</p>
+        </section>
+
         <p class="send-note">Ao tocar no botão, o WhatsApp abre com seu pedido já escrito para Selma (11 96309-6822) — confira e toque em <strong>Enviar</strong> no WhatsApp para concluir a encomenda. O pagamento é via Pix, combinado na conversa.</p>
       </section>
 
@@ -756,7 +850,80 @@
       var ORDER_KEY = "b38f7424f4ff4f8885e74ec641cd1e8ae132718280d3444abdb9c22618b67e21";
       var ORDER_ORIGIN = "https://cantinho-monteiro-cardapio.vercel.app";
       var savePending = false;
+      var lastOrderSnapshot = null;
+      function snapshotOrder() {
+        var type = byId("f-type").value;
+        var time = byId("f-time").value;
+        var timeLabel = "";
+        if (time) {
+          var sel = byId("f-time");
+          var opt = sel.options[sel.selectedIndex];
+          timeLabel = opt && opt.textContent ? opt.textContent : time;
+        } else {
+          timeLabel = "A combinar";
+        }
+        return {
+          items: cartItems().map(function (ci) {
+            return { name: ci.product.name, size: ci.product.size || "", qty: ci.qty, lineTotal: (ci.product.price || 0) * ci.qty };
+          }),
+          total: cartTotal(),
+          name: byId("f-name").value.trim(),
+          type: type,
+          typeLabel: type === "entrega" ? "Entrega" : "Retirada",
+          date: byId("f-date").value,
+          dateLabel: byId("f-date").value ? formatDate(byId("f-date").value) : "",
+          time: time,
+          timeLabel: timeLabel,
+          address: byId("f-address").value.trim(),
+          notes: byId("f-notes").value.trim()
+        };
+      }
+      function renderConfirmation(snap) {
+        if (!snap) return;
+        lastOrderSnapshot = snap;
+        var panel = byId("order-confirm");
+        if (!panel) return;
+        var itemsHtml = "";
+        snap.items.forEach(function (it) {
+          itemsHtml += '<li><span class="ci-qty-name"><strong>' + it.qty + '×</strong> ' + esc(it.name) + (it.size ? ' <span style="color:var(--dim)">(' + esc(it.size) + ')</span>' : '') + '</span><span class="ci-line-total">' + formatBRL(it.lineTotal) + '</span></li>';
+        });
+        byId("confirm-items").innerHTML = itemsHtml;
+        byId("confirm-total").textContent = formatBRL(snap.total);
+        var details = "";
+        if (snap.name) details += '<p><strong>Nome:</strong> <span>' + esc(snap.name) + '</span></p>';
+        if (snap.dateLabel) details += '<p><strong>Data:</strong> <span>' + esc(snap.dateLabel) + '</span></p>';
+        details += '<p><strong>Horário:</strong> <span>' + esc(snap.timeLabel) + '</span></p>';
+        details += '<p><strong>' + esc(snap.typeLabel) + '</strong>' + (snap.type === "entrega" && snap.address ? '<br /><strong>Endereço:</strong> <span>' + esc(snap.address) + '</span>' : '') + '</p>';
+        if (snap.notes) details += '<p><strong>Observações:</strong> <span>' + esc(snap.notes) + '</span></p>';
+        byId("confirm-details").innerHTML = details;
+        /* Estado inicial: aguardando retorno do salvamento */
+        var reg = byId("confirm-reg");
+        if (reg) { reg.hidden = false; reg.textContent = "Registrando seu pedido…"; reg.className = "confirm-reg pending"; }
+        var warn = byId("confirm-warn");
+        if (warn) warn.hidden = true;
+        panel.hidden = false;
+      }
+      function updateConfirmationSaveState(ok) {
+        var reg = byId("confirm-reg");
+        var warn = byId("confirm-warn");
+        if (ok) {
+          if (reg) { reg.hidden = false; reg.textContent = "✓ Pedido registrado!"; reg.className = "confirm-reg"; }
+          if (warn) warn.hidden = true;
+        } else {
+          if (reg) reg.hidden = true;
+          if (warn) warn.hidden = false;
+        }
+      }
       function showSaveStatus(ok, msg) {
+        /* O painel de confirmação é o aviso principal; a linha pequena
+           só aparece se o painel ainda não estiver visível. */
+        var panel = byId("order-confirm");
+        if (panel && !panel.hidden) {
+          updateConfirmationSaveState(ok);
+          var el0 = byId("save-status");
+          if (el0) el0.hidden = true;
+          return;
+        }
         var el = byId("save-status");
         if (!el) return;
         el.hidden = false;
@@ -813,6 +980,14 @@
          que é também o href do botão para quem abrir o link de outro jeito. */
       byId("btn-send").addEventListener("click", function (e) {
         e.preventDefault();
+        var snap = snapshotOrder();
+        renderConfirmation(snap);
+        /* Mostra o painel antes de sair para o WhatsApp, para a cliente
+           já ver a confirmação ao voltar para esta página. */
+        var panelEl = byId("order-confirm");
+        if (panelEl) {
+          try { panelEl.scrollIntoView({ behavior: "smooth", block: "nearest" }); } catch (err) { panelEl.scrollIntoView(); }
+        }
         saveOrderToSystem();
         var text = encodeURIComponent(orderText());
         var appUrl = "whatsapp://send?phone=" + WA_PHONE + "&text=" + text;
