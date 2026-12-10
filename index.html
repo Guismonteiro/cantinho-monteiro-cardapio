@@ -909,11 +909,11 @@ var LAST_ORDER_KEY = "cantinho-monteiro-ultimo-pedido";
       /* Último pedido registrado: fica salvo no navegador para que a confirmação continue visível se a página recarregar ao voltar do WhatsApp. */
 function saveLastOrder() {
   if (!lastOrderSnapshot) return;
-  try { localStorage.setItem(LAST_ORDER_KEY, JSON.stringify(lastOrderSnapshot)); } catch (e) {}
+  try { sessionStorage.setItem(LAST_ORDER_KEY, JSON.stringify(lastOrderSnapshot)); } catch (e) {}
 }
 function restoreLastOrder() {
   var saved = null;
-  try { saved = localStorage.getItem(LAST_ORDER_KEY); } catch (e) { return; }
+  try { saved = sessionStorage.getItem(LAST_ORDER_KEY); } catch (e) { return; }
   if (!saved) return;
   var snap = null;
   try { snap = JSON.parse(saved); } catch (e) { return; }
@@ -1032,7 +1032,7 @@ function updateConfirmationSaveState(ok) {
       });
       var newOrderBtn = byId("btn-new-order");
 if (newOrderBtn) newOrderBtn.addEventListener("click", function () {
-  try { localStorage.removeItem(LAST_ORDER_KEY); } catch (e) {}
+  try { sessionStorage.removeItem(LAST_ORDER_KEY); } catch (e) {}
   lastOrderSnapshot = null;
   lastSaveState = null;
   orderPlaced = false;
