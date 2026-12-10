@@ -34,7 +34,7 @@ module.exports = async (req, res) => {
       source: 'vercel',
       createdAt: new Date().toISOString(),
       customerName,
-      customerPhone: '',
+      customerPhone: String(body.telefone || body.customerPhone || '').slice(0, 20),
       deliveryDate,
       deliveryTime: body.horario || '',
       deliveryType: body.tipo === 'entrega' ? 'entrega' : 'retirada',

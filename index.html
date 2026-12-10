@@ -500,7 +500,7 @@
           </div>
           <div class="field span2">
             <label for="f-notes">Observações</label>
-            <input id="f-notes" type="text" placeholder="Ex.: escrever “Parabéns” no bolo" />
+            <input id="f-notes" type="text" placeholder="Ex.: escrever “Parabéns” no bolo" /></div><div class="field span2"><label for="f-phone">Seu WhatsApp *</label><input id="f-phone" type="tel" autocomplete="tel" placeholder="(11) 99999-9999" required /></div><div style="display:none">
           </div>
         </div>
 
@@ -932,7 +932,7 @@
         lastSaveState = null;
         var type = byId("f-type").value;
         var payload = {
-          nome: byId("f-name").value.trim(),
+          nome: byId("f-name").value.trim(), telefone: byId("f-phone").value.trim(),
           data: byId("f-date").value,
           horario: byId("f-time").value,
           tipo: type,
