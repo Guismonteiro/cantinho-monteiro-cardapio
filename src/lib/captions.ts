@@ -7,6 +7,11 @@ export interface StandardCaption {
   fullText: string;
 }
 
+export interface EnsuredStandardCaption extends StandardCaption {
+  /** true quando a legenda antiga foi reescrita e precisa ser salva. */
+  changed: boolean;
+}
+
 const DEFAULT_HASHTAGS = [
   "#CantinhoMonteiro",
   "#ComidaCaseira",
@@ -37,6 +42,35 @@ function removePhrase(value: string, phrase?: string | null): string {
   const target = phrase?.trim();
   if (!target) return value;
   return value.replace(new RegExp(escapeRegExp(target), "gi"), " ");
+}
+
+/**
+ * Remove marcações internas e frases mecânicas de uma descrição.
+ * Ex.: "Bolo fofinho. Teste." vira apenas "Bolo fofinho."
+ */
+export function cleanArtDescriptionText(value = ""): string {
+  const sentences = cleanSpaces(value)
+    .replace(/#[\p{L}\p{N}_]+/gu, " ")
+    .split(/(?<=[.!?…])\s+/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean)
+    .filter((sentence) => !/^teste\.?$/i.test(sentence))
+    .filter((sentence) => !/^para compartilhar\.?$/i.test(sentence));
+
+  const seen = new Set<string>();
+  const unique = sentences.filter((sentence) => {
+    const key = sentence.toLocaleLowerCase("pt-BR").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+
+  return unique
+    .join(" ")
+    .replace(/\bteste\b\s*\.?/gi, " ")
+    .replace(/\s+([,.!?;:])/g, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 }
 
 export function normalizeHashtags(value = "", extra: string[] = []): string {
@@ -104,20 +138,23 @@ function cleanDescription(
 
   text = text
     .replace(/\b(?:tamanho|serve|valor|preço|preco)\s*:\s*/gi, " ")
+    .replace(/\bpara compartilhar\b/gi, " ")
     .replace(/[•|]+/g, " ")
     .replace(/\s+([,.!?;:])/g, "$1")
     .replace(/([.!?])\s*([.!?])+/g, "$1")
     .replace(/\s{2,}/g, " ")
     .replace(/^[\s—–\-:;,.]+|[\s—–\-:;,]+$/g, "")
     .trim();
+  text = cleanArtDescriptionText(text);
 
   const generic = /^(?:feito sob encomenda|sabor caseiro|para compartilhar|encomende com antecedência|favorito da casa|fim de semana especial|detalhe que faz diferença)\.?$/i;
   if (text.length < 3 || generic.test(text)) {
-    text = product?.description?.trim() || "";
+    text = cleanArtDescriptionText(product?.description?.trim() || "");
     text = removePhrase(text, product?.sizeLabel)
       .replace(/\s+([,.!?;:])/g, "$1")
       .replace(/\s{2,}/g, " ")
       .trim();
+    text = cleanArtDescriptionText(text);
   }
 
   if (!text) {
@@ -140,7 +177,8 @@ export function buildStandardCaption(input: {
   const { store, product } = input;
   const title = input.title?.trim() || product?.name || store.name;
   const productName = product?.name?.trim() || title.split(/\s+[—–-]\s+/)[0]?.trim() || store.name;
-  const theme = input.theme?.trim() || themeFromTitle(title, productName);
+  const rawTheme = input.theme?.trim() || themeFromTitle(title, productName);
+  const theme = /^(?:para compartilhar|teste)$/i.test(rawTheme) ? "" : rawTheme;
   const description = cleanDescription(input.caption || "", store, product, title, theme);
 
   const opening = theme
@@ -191,4 +229,62 @@ export function standardizeIdeaCaption(
     caption: idea.caption,
     hashtags: idea.hashtags,
   });
+}
+
+/**
+ * Reconhece uma legenda já no padrão profissional, inclusive quando foi
+ * editada manualmente. Legendas antigas de um bloco só, repetindo produto,
+ * preço e WhatsApp, não passam neste teste.
+ */
+export function isStandardCaption(input: {
+  store: Store;
+  caption?: string;
+}): boolean {
+  const caption = cleanSpaces(input.caption || "");
+  if (!caption.startsWith("✨")) return false;
+  if ((caption.match(/\n\n/g) || []).length < 3) return false;
+  if (/trabalhamos somente mediante encomenda/i.test(caption)) return false;
+  if (/\bpara compartilhar\b/i.test(caption)) return false;
+  if (/(^|\n)\s*teste\.?\s*($|\n)/i.test(caption)) return false;
+
+  const signature = input.store.ownerName?.trim()
+    ? `— ${input.store.ownerName.trim()} | ${input.store.name}`
+    : `— ${input.store.name}`;
+  if (!caption.includes(signature)) return false;
+  if (input.store.whatsappDisplay?.trim()
+    && !caption.includes(`📲 Encomendas pelo WhatsApp: ${input.store.whatsappDisplay.trim()}`)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Garante a legenda profissional antes de compartilhar/copiar.
+ * Se já estiver padronizada (mesmo editada à mão), preserva o texto.
+ */
+export function ensureStandardCaption(input: {
+  store: Store;
+  product?: Product | null;
+  title?: string;
+  caption?: string;
+  hashtags?: string;
+}): EnsuredStandardCaption {
+  const hashtags = normalizeHashtags(`${input.caption || ""} ${input.hashtags || ""}`);
+  if (isStandardCaption(input)) {
+    const caption = cleanSpaces((input.caption || "").replace(/#[\p{L}\p{N}_]+/gu, " "));
+    return {
+      caption,
+      hashtags,
+      fullText: `${caption}\n\n${hashtags}`,
+      changed: caption !== cleanSpaces(input.caption || "")
+        || hashtags !== cleanSpaces(input.hashtags || ""),
+    };
+  }
+
+  const standard = buildStandardCaption(input);
+  return {
+    ...standard,
+    changed: standard.caption !== cleanSpaces(input.caption || "")
+      || standard.hashtags !== cleanSpaces(input.hashtags || ""),
+  };
 }
