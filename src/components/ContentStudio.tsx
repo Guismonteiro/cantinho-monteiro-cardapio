@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
+import { CSSProperties, FormEvent, useMemo, useState } from "react";
 import { buildStandardCaption, captionForCopy, ensureStandardCaption } from "@/lib/captions";
 import {
   contentArtFileName,
@@ -863,7 +863,6 @@ function StudioPreview({ idea, draft, product, store, onOpenPhoto }: {
 }) {
   const format = contentFormat(draft.format);
   const template = contentTemplate(draft.template);
-  const layout = contentArtLayout(draft.format);
   const photoUrl = product?.photoUrl || idea.photoUrl;
   const text = contentArtText({
     idea: { ...idea, ...draft, photoUrl },
@@ -873,6 +872,15 @@ function StudioPreview({ idea, draft, product, store, onOpenPhoto }: {
   const tall = format.height / format.width > 1.5;
   const square = format.height === format.width;
   const [photoSize, setPhotoSize] = useState<{ src: string; width: number; height: number } | null>(null);
+  // Mesma geometria editorial do canvas, com a proporção real da foto.
+  const layout = contentArtLayout(draft.format, {
+    imageWidth: photoSize && photoSize.src === photoUrl ? photoSize.width : null,
+    imageHeight: photoSize && photoSize.src === photoUrl ? photoSize.height : null,
+    fit: draft.photoFit,
+  });
+  const basePanel = tall ? 440 : square ? 314 : 390;
+  const panelScale = Math.min(1.55, Math.max(1, layout.panelHeight / basePanel));
+  const editorial = layout.panelHeight > 700;
 
   const geometry = photoSize && photoSize.src === photoUrl
     ? contentPhotoGeometry({
@@ -914,9 +922,11 @@ function StudioPreview({ idea, draft, product, store, onOpenPhoto }: {
     bottom: `${(layout.panelBottom / layout.height) * 100}%`,
     left: `${(layout.panelInsetX / layout.width) * 100}%`,
     right: `${(layout.panelInsetX / layout.width) * 100}%`,
+    borderRadius: `${(layout.panelRadius / layout.width) * 100}cqw`,
     background: `linear-gradient(145deg, ${template.panelAlt}, ${template.panel})`,
     color: template.text,
-  };
+    "--art-panel-scale": panelScale,
+  } as CSSProperties;
   const logoStyle = {
     width: `${(layout.logoSize / layout.width) * 100}cqw`,
     height: `${(layout.logoSize / layout.width) * 100}cqw`,
@@ -992,11 +1002,6 @@ function StudioPreview({ idea, draft, product, store, onOpenPhoto }: {
                 }}
               />
             </span>
-            <span
-              className={`studio-preview-frame-outline ${geometry?.wholePhotoVisible ? "is-whole" : ""}`}
-              style={frameStyle}
-              aria-hidden="true"
-            />
           </ZoomablePhoto>
         ) : (
           <div className="studio-preview-placeholder" style={frameStyle}>
@@ -1027,6 +1032,13 @@ function StudioPreview({ idea, draft, product, store, onOpenPhoto }: {
           {text.description}
         </p>
 
+        {editorial && store.slogan && (
+          <div className="studio-preview-editorial" aria-hidden="true">
+            <span className="studio-preview-divider" />
+            <em>“{store.slogan}”</em>
+          </div>
+        )}
+
         <div className="studio-preview-action">
           {text.sizeLabel && (
             <span
@@ -1053,7 +1065,7 @@ function StudioPreview({ idea, draft, product, store, onOpenPhoto }: {
             )}
             <strong>{store.name}</strong>
           </span>
-          {store.slogan && (
+          {store.slogan && !editorial && (
             <small className="studio-preview-slogan" style={{ color: template.mutedText }}>
               “{store.slogan}”
             </small>
