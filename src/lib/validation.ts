@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseDateTimeInput } from "./format";
 
 export function normalizePhone(value: string): string {
   const digits = value.replace(/\D/g, "");
@@ -25,7 +26,7 @@ export function maskPhone(value: string): string {
   return `(${phone.slice(0, 2)}) ${phone.slice(2, 7)}-${phone.slice(7)}`;
 }
 
-const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inválida").refine((value) => {
+export const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inválida").refine((value) => {
   const [y, m, d] = value.split("-").map(Number);
   const date = new Date(Date.UTC(y, m - 1, d));
   return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
@@ -114,3 +115,18 @@ export const ideaSchema = z.object({
   status: z.enum(["ideia", "agendado", "postado"]).default("ideia"),
   scheduledFor: dateSchema.nullable().optional(),
 });
+
+
+export const orderPatchSchema = z.object({
+  status: z.enum(["recebido", "confirmado", "preparando", "pronto", "entregue", "cancelado"]).optional(),
+  paymentStatus: z.enum(["pendente", "sinal", "pago"]).optional(),
+  notes: z.string().trim().max(1000).optional(),
+  deliveryDate: dateSchema.optional(),
+  deliveryTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Horário inválido").or(z.literal("")).optional(),
+  deliveryType: z.enum(["retirada", "entrega"]).optional(),
+  address: z.string().trim().max(300).optional(),
+  deliveredAt: z.string().trim().max(40).refine(
+    (value) => parseDateTimeInput(value) !== null,
+    "Data/hora real da entrega é inválida",
+  ).nullable().optional(),
+}).refine((value) => Object.keys(value).length > 0, "Nada para atualizar");

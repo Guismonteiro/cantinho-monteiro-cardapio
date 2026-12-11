@@ -8,7 +8,7 @@ import {
   OrderImportFormatError,
   type OrderImportResult,
 } from "./order-transfer.mjs";
-import { addDays, formatBRL, slugify, todayInSaoPaulo } from "./format";
+import { addDays, dateInSaoPaulo, formatBRL, parseDateTimeInput, slugify, todayInSaoPaulo } from "./format";
 import { normalizePhone } from "./validation";
 import type {
   Catalog, Category, ContentIdea, Member, Order, Product, Role, Store,
@@ -63,6 +63,8 @@ function mapOrder(row: Row): Order {
     deliveryDate: dateText(row.delivery_date), deliveryTime: text(row.delivery_time).slice(0, 5),
     address: text(row.address), notes: text(row.notes), totalCents: number(row.total_cents),
     createdAt: dateTimeText(row.created_at),
+    deliveredAt: row.delivered_at ? dateTimeText(row.delivered_at) : null,
+    statusChangedAt: row.status_changed_at ? dateTimeText(row.status_changed_at) : null,
     items: rawItems.filter(Boolean).map((item) => ({
       id: text(item.id), productId: nullableText(item.product_id), name: text(item.name),
       sizeLabel: text(item.size_label), quantity: number(item.quantity),
@@ -259,6 +261,8 @@ export async function exportOrders(context: AuthorizedContext) {
       notes: order.notes,
       totalCents: order.totalCents,
       createdAt: order.createdAt,
+      deliveredAt: order.deliveredAt,
+      statusChangedAt: order.statusChangedAt,
       updatedAt: dateTimeText(row.updated_at),
       items: order.items.map((item) => ({
         productId: item.productId,
@@ -311,9 +315,10 @@ export async function getAdminData(context: AuthorizedContext) {
   const weekStart = addDays(today, -((weekday + 6) % 7));
   const monthStart = `${today.slice(0, 8)}01`;
   const delivered = orders.filter((order) => order.status === "entregue");
+  const deliveredDate = (order: Order) => order.deliveredAt ? dateInSaoPaulo(order.deliveredAt) : order.deliveryDate;
   const finance = {
-    weekRevenueCents: delivered.filter((o) => o.deliveryDate >= weekStart).reduce((s, o) => s + o.totalCents, 0),
-    monthRevenueCents: delivered.filter((o) => o.deliveryDate >= monthStart).reduce((s, o) => s + o.totalCents, 0),
+    weekRevenueCents: delivered.filter((o) => deliveredDate(o) >= weekStart).reduce((s, o) => s + o.totalCents, 0),
+    monthRevenueCents: delivered.filter((o) => deliveredDate(o) >= monthStart).reduce((s, o) => s + o.totalCents, 0),
     pendingCents: orders.filter((o) => o.status !== "cancelado" && o.paymentStatus !== "pago").reduce((s, o) => s + o.totalCents, 0),
     pendingCount: orders.filter((o) => o.status !== "cancelado" && o.paymentStatus !== "pago").length,
     openCount: orders.filter((o) => !["entregue", "cancelado"].includes(o.status)).length,
@@ -407,10 +412,10 @@ export async function createPublicOrder(input: PublicOrderInput, idempotencyKey:
        INSERT INTO orders (
          id, store_id, customer_id, customer_name, customer_phone, channel, status,
          payment_status, delivery_type, delivery_date, delivery_time, address, notes,
-         total_cents, idempotency_key
+         total_cents, idempotency_key, status_changed_at
        )
        SELECT $5, $2, customer.id, $3, $4, 'cardapio', 'recebido', 'pendente',
-              $6, $7, $8, $9, $10, $11, $12
+              $6, $7, $8, $9, $10, $11, $12, now()
        FROM customer
        ON CONFLICT (store_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
        RETURNING id
@@ -460,11 +465,13 @@ export async function createManualOrder(context: AuthorizedContext, input: {
   const [order] = await sql`
     INSERT INTO orders (
       store_id, customer_name, customer_phone, channel, status, payment_status,
-      delivery_type, delivery_date, delivery_time, address, notes, total_cents
+      delivery_type, delivery_date, delivery_time, address, notes, total_cents,
+      delivered_at, status_changed_at
     ) VALUES (
       ${context.store.id}, ${input.customerName}, ${normalizePhone(input.customerPhone)},
       ${input.channel}, ${input.status}, ${input.paymentStatus}, ${input.deliveryType},
-      ${input.deliveryDate}, ${input.deliveryTime}, ${input.address}, ${input.notes}, ${totalCents}
+      ${input.deliveryDate}, ${input.deliveryTime}, ${input.address}, ${input.notes}, ${totalCents},
+      CASE WHEN ${input.status} = 'entregue' THEN now() ELSE NULL END, now()
     ) RETURNING id` as Row[];
   for (const item of input.items) {
     await sql`
@@ -476,19 +483,59 @@ export async function createManualOrder(context: AuthorizedContext, input: {
 }
 
 export async function updateOrder(context: AuthorizedContext, orderId: string, patch: {
-  status?: Order["status"]; paymentStatus?: Order["paymentStatus"]; notes?: string;
+  status?: Order["status"];
+  paymentStatus?: Order["paymentStatus"];
+  notes?: string;
+  deliveryDate?: string;
+  deliveryTime?: string;
+  deliveryType?: Order["deliveryType"];
+  address?: string;
+  deliveredAt?: string | null;
 }) {
   const current = await getOrder(context.store.id, orderId);
   if (!current) throw new AppError("Pedido não encontrado.", 404, "order_not_found");
+
+  const nextStatus = patch.status || current.status;
+  const statusChanged = nextStatus !== current.status;
+  const now = new Date().toISOString();
+  let deliveredAt: string | null;
+
+  if (patch.deliveredAt !== undefined) {
+    if (patch.deliveredAt === null) {
+      deliveredAt = nextStatus === "entregue" ? (current.deliveredAt || now) : null;
+    } else {
+      deliveredAt = parseDateTimeInput(patch.deliveredAt);
+      if (!deliveredAt) {
+        throw new AppError("Data/hora real da entrega é inválida.", 400, "invalid_delivered_at");
+      }
+      if (nextStatus !== "entregue") {
+        throw new AppError("Só é possível informar a entrega real em pedido entregue.", 400, "delivered_at_requires_delivered_status");
+      }
+    }
+  } else if (nextStatus === "entregue" && current.status !== "entregue") {
+    deliveredAt = now;
+  } else if (nextStatus !== "entregue") {
+    deliveredAt = null;
+  } else {
+    deliveredAt = current.deliveredAt || now;
+  }
+
+  const statusChangedAt = statusChanged ? now : current.statusChangedAt;
   const sql = getSql();
   await sql`
     UPDATE orders SET
-      status = ${patch.status || current.status},
+      status = ${nextStatus},
       payment_status = ${patch.paymentStatus || current.paymentStatus},
       notes = ${patch.notes ?? current.notes},
+      delivery_date = ${patch.deliveryDate || current.deliveryDate},
+      delivery_time = ${patch.deliveryTime ?? current.deliveryTime},
+      delivery_type = ${patch.deliveryType || current.deliveryType},
+      address = ${patch.address ?? current.address},
+      delivered_at = ${deliveredAt}::timestamptz,
+      status_changed_at = ${statusChangedAt}::timestamptz,
       updated_at = now()
     WHERE id = ${orderId} AND store_id = ${context.store.id}`;
-  await audit(context, "order.update", "order", orderId, patch);
+  await audit(context, "order.update", "order", orderId, { ...patch, deliveredAt });
   return getOrder(context.store.id, orderId);
 }
 

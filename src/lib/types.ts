@@ -62,6 +62,8 @@ export interface Order {
   notes: string;
   totalCents: number;
   createdAt: string;
+  deliveredAt: string | null;
+  statusChangedAt: string | null;
   items: OrderItem[];
 }
 
