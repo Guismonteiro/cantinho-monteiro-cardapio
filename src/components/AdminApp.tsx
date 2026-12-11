@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { addDays, dateTimeLocalInSaoPaulo, formatBRL, formatDateBR, formatDateTimeBR, todayInSaoPaulo } from "@/lib/format";
 import { paymentMessage, statusMessage, whatsappUrl } from "@/lib/messages";
@@ -12,6 +12,13 @@ import {
   type LightboxPhoto,
 } from "@/components/PhotoLightbox";
 import { maskPhone } from "@/lib/validation";
+import { accountIdentity } from "@/lib/account-identity";
+import {
+  memberAccessConfirmation,
+  passwordChangedConfirmation,
+  passwordResetConfirmation,
+  signupConfirmation,
+} from "@/lib/registration-confirmation";
 import type { Category, ContentIdea, Member, Order, Product, Role, Store } from "@/lib/types";
 import { ContentTab } from "@/components/ContentStudio";
 
@@ -80,6 +87,115 @@ function reaisInput(cents: number): string {
   return (cents / 100).toFixed(2).replace(".", ",");
 }
 
+function AccountMenu({
+  data,
+  onSignOut,
+}: {
+  data: AdminData;
+  onSignOut: () => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const identity = accountIdentity(data.user);
+  const role = roleLabels[data.member.role];
+
+  useEffect(() => {
+    if (!open) return;
+    function closeOnOutside(event: PointerEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    }
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      buttonRef.current?.focus();
+    }
+    document.addEventListener("pointerdown", closeOnOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [open]);
+
+  return (
+    <div className="account-menu" ref={rootRef}>
+      <button
+        ref={buttonRef}
+        className="account-chip"
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls="account-menu-panel"
+        aria-label={`Conta de ${identity.displayName}, ${role}. Abrir opções da conta`}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="account-avatar" aria-hidden="true">{identity.initials}</span>
+        <span className="account-chip-copy">
+          <strong title={identity.displayName}>{identity.displayName}</strong>
+          <span>
+            <b>{role}</b>
+            <span aria-hidden="true"> · </span>
+            <span title={identity.email}>{identity.email}</span>
+          </span>
+        </span>
+        <svg className="account-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+
+      {open && (
+        <div className="account-panel" id="account-menu-panel" role="menu" aria-label="Opções da conta">
+          <div className="account-panel-head">
+            <span className="account-avatar account-avatar-large" aria-hidden="true">{identity.initials}</span>
+            <div className="account-panel-identity">
+              <strong>{identity.displayName}</strong>
+              <span>{identity.email}</span>
+              <small>{role} · {data.store.name}</small>
+            </div>
+          </div>
+          <div className="account-panel-actions">
+            <Link className="account-panel-link" href="/" target="_blank" rel="noreferrer"
+              role="menuitem" onClick={() => setOpen(false)}>
+              Ver cardápio público
+              <span aria-hidden="true">↗</span>
+            </Link>
+            <button className="account-signout" type="button" role="menuitem"
+              onClick={async () => { setOpen(false); await onSignOut(); }}>
+              Sair da conta
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SuccessConfirmation({
+  title,
+  summary,
+  nextStep,
+  children,
+}: {
+  title: string;
+  summary: string;
+  nextStep: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="success-confirmation" role="status" aria-live="polite">
+      <span className="success-confirmation-icon" aria-hidden="true">✓</span>
+      <div className="success-confirmation-copy">
+        <strong>{title}</strong>
+        <p>{summary}</p>
+        <p className="success-confirmation-next">{nextStep}</p>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 export default function AdminApp() {
   const [data, setData] = useState<AdminData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -89,32 +205,36 @@ export default function AdminApp() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (showLoading = true) => {
+    if (showLoading) setLoading(true);
     try {
       const payload = await api<{ data: AdminData }>("/api/admin/bootstrap");
       setData(payload.data);
       setLoadError(null);
+      return { ok: true as const };
     } catch (err) {
       const e = err as Error & { status?: number; code?: string };
       setData(null);
       setLoadError({ message: e.message, status: e.status, code: e.code });
+      return { ok: false as const, status: e.status, code: e.code, message: e.message };
     } finally {
-      setLoading(false);
+      if (showLoading) setLoading(false);
     }
   }, []);
 
-  useEffect(() => { void Promise.resolve().then(load); }, [load]);
+  useEffect(() => { void Promise.resolve().then(() => load()); }, [load]);
 
   async function run(action: () => Promise<void>, success: string) {
     setError("");
     setNotice("");
     try {
       await action();
-      await load();
+      await load(false);
       setNotice(success);
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Não foi possível concluir.");
+      return false;
     }
   }
 
@@ -122,7 +242,7 @@ export default function AdminApp() {
     return <main className="auth-wrap"><div className="auth-card"><p>Carregando gestão...</p></div></main>;
   }
   if (!data) {
-    return <AuthScreen error={loadError} onAuthenticated={load} />;
+    return <AuthScreen error={loadError} onAuthenticated={() => load(false)} />;
   }
 
   const canAdmin = data.member.role === "owner" || data.member.role === "admin";
@@ -152,11 +272,10 @@ export default function AdminApp() {
             </span>
           </Link>
         </div>
-        <div className="admin-head-actions">
-          <span className="admin-user" title={data.user.email}>{data.user.email} · {roleLabels[data.member.role]}</span>
-          <Link className="btn-secondary" href="/" target="_blank" rel="noreferrer">Cardápio</Link>
-          <button className="btn-ghost" type="button" onClick={async () => { await authClient.signOut(); await load(); }}>Sair</button>
-        </div>
+        <AccountMenu
+          data={data}
+          onSignOut={async () => { await authClient.signOut(); await load(); }}
+        />
       </header>
 
       <nav className="tabs" aria-label="Áreas da gestão">
@@ -188,13 +307,17 @@ function AuthScreen({
   error, onAuthenticated,
 }: {
   error: { message: string; status?: number; code?: string } | null;
-  onAuthenticated: () => Promise<void>;
+  onAuthenticated: () => Promise<{ ok: true } | { ok: false; status?: number; code?: string; message: string }>;
 }) {
   const [mode, setMode] = useState<"login" | "signup" | "reset" | "new-password">("login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
+  const [confirmation, setConfirmation] = useState<{
+    title: string; summary: string; nextStep: string; kind: "signup" | "reset" | "password";
+    authorized?: boolean;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxPhoto | null>(null);
 
@@ -203,10 +326,37 @@ function AuthScreen({
     if (token) queueMicrotask(() => setMode("new-password"));
   }, []);
 
+  async function enterAfterSignup() {
+    setBusy(true);
+    setMessage("");
+    try {
+      let result = await onAuthenticated();
+      if (!result.ok && result.status === 401) {
+        const signIn = await authClient.signIn.email({ email, password });
+        if (signIn.error) throw new Error(signIn.error.message || "Conta criada, mas não foi possível entrar agora.");
+        result = await onAuthenticated();
+      }
+      if (!result.ok) {
+        const authorized = result.code === "not_a_member" ? false : undefined;
+        setConfirmation({
+          ...signupConfirmation(name, email, authorized),
+          kind: "signup",
+          authorized,
+        });
+        if (authorized !== false) setMessage(result.message);
+      }
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Conta criada, mas não foi possível entrar agora.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
     setMessage("");
+    setConfirmation(null);
     try {
       if (mode === "login") {
         const result = await authClient.signIn.email({ email, password });
@@ -215,21 +365,20 @@ function AuthScreen({
       } else if (mode === "signup") {
         const result = await authClient.signUp.email({ name, email, password });
         if (result.error) throw new Error(result.error.message || "Não foi possível criar a conta.");
-        setMessage("Conta criada. Se o email já tiver sido autorizado na equipe, toque em Entrar. Caso contrário, peça para adicionarem seu email na gestão.");
-        setMode("login");
+        setConfirmation({ ...signupConfirmation(name, email), kind: "signup" });
       } else if (mode === "reset") {
         const result = await authClient.requestPasswordReset({
           email,
           redirectTo: `${window.location.origin}/gestao`,
         });
         if (result.error) throw new Error(result.error.message || "Não foi possível enviar o email de recuperação.");
-        setMessage("Se existir uma conta com esse email, você receberá um link para criar uma nova senha.");
+        setConfirmation({ ...passwordResetConfirmation(), kind: "reset" });
       } else {
         const token = new URLSearchParams(window.location.search).get("token") || "";
         const result = await authClient.resetPassword({ token, newPassword: password });
         if (result.error) throw new Error(result.error.message || "Link inválido ou expirado.");
         window.history.replaceState({}, "", "/gestao");
-        setMessage("Senha alterada. Agora entre com a nova senha.");
+        setConfirmation({ ...passwordChangedConfirmation(), kind: "password" });
         setMode("login");
       }
     } catch (err) {
@@ -253,9 +402,23 @@ function AuthScreen({
         </ZoomablePhoto>
         <h1>Gestão Cantinho Monteiro</h1>
         <p className="muted">Cada pessoa entra com seu próprio login. Criar conta não libera acesso sozinho: o email precisa estar na equipe da loja.</p>
-        {error && error.status !== 401 && <div className="error-box">{error.message}</div>}
-        {message && <div className="success-box">{message}</div>}
-        <form onSubmit={submit}>
+        {error && error.status !== 401 && confirmation?.authorized !== false && <div className="error-box" role="alert">{error.message}</div>}
+        {message && <div className="error-box" role="alert">{message}</div>}
+        {confirmation && (
+          <SuccessConfirmation {...confirmation}>
+            {confirmation.kind === "signup" && (
+              <button className="btn btn-wide" type="button" disabled={busy} onClick={() => void enterAfterSignup()}>
+                {busy ? "Verificando acesso..." : confirmation.authorized === false ? "Tentar entrar novamente" : "Entrar agora"}
+              </button>
+            )}
+            {confirmation.kind === "reset" && (
+              <button className="btn btn-wide" type="button" onClick={() => { setConfirmation(null); setMode("login"); }}>
+                Voltar para entrar
+              </button>
+            )}
+          </SuccessConfirmation>
+        )}
+        {(!confirmation || confirmation.kind === "password") && <form onSubmit={submit}>
           {mode === "signup" && (
             <div className="field">
               <label htmlFor="auth-name">Nome</label>
@@ -278,11 +441,11 @@ function AuthScreen({
           <button className="btn btn-wide" type="submit" disabled={busy}>
             {busy ? "Aguarde..." : mode === "login" ? "Entrar" : mode === "signup" ? "Criar minha conta" : mode === "reset" ? "Enviar link de recuperação" : "Salvar nova senha"}
           </button>
-        </form>
+        </form>}
         <div className="link-row">
-          {mode !== "login" && <button className="btn-ghost" type="button" onClick={() => setMode("login")}>Já tenho conta</button>}
-          {mode === "login" && <button className="btn-ghost" type="button" onClick={() => setMode("signup")}>Criar conta</button>}
-          {mode === "login" && <button className="btn-ghost" type="button" onClick={() => setMode("reset")}>Esqueci minha senha</button>}
+          {mode !== "login" && <button className="btn-ghost" type="button" onClick={() => { setConfirmation(null); setMessage(""); setMode("login"); }}>Já tenho conta</button>}
+          {mode === "login" && <button className="btn-ghost" type="button" onClick={() => { setConfirmation(null); setMessage(""); setMode("signup"); }}>Criar conta</button>}
+          {mode === "login" && <button className="btn-ghost" type="button" onClick={() => { setConfirmation(null); setMessage(""); setMode("reset"); }}>Esqueci minha senha</button>}
           {error?.code === "not_a_member" && (
             <button className="btn-ghost" type="button" onClick={async () => { await authClient.signOut(); window.location.reload(); }}>Sair desta conta</button>
           )}
@@ -294,7 +457,7 @@ function AuthScreen({
   );
 }
 
-function OrdersTab({ data, run }: { data: AdminData; run: (action: () => Promise<void>, success: string) => Promise<void> }) {
+function OrdersTab({ data, run }: { data: AdminData; run: (action: () => Promise<void>, success: string) => Promise<boolean> }) {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("todos");
   const [showForm, setShowForm] = useState(false);
@@ -564,7 +727,7 @@ function OrderScheduleEditor({ order, patch }: {
 
 function ManualOrderForm({ data, run, onDone }: {
   data: AdminData;
-  run: (action: () => Promise<void>, success: string) => Promise<void>;
+  run: (action: () => Promise<void>, success: string) => Promise<boolean>;
   onDone: () => void;
 }) {
   const activeProducts = data.products.filter((p) => p.active);
@@ -652,7 +815,7 @@ function ManualOrderForm({ data, run, onDone }: {
 
 function ProductsTab({ data, canAdmin, run, onOpenPhoto }: {
   data: AdminData; canAdmin: boolean;
-  run: (action: () => Promise<void>, success: string) => Promise<void>;
+  run: (action: () => Promise<void>, success: string) => Promise<boolean>;
   onOpenPhoto: (photo: LightboxPhoto) => void;
 }) {
   const [editing, setEditing] = useState<Product | null>(null);
@@ -795,7 +958,7 @@ function ProductsTab({ data, canAdmin, run, onOpenPhoto }: {
 
 function ProductForm({ data, product, run, onDone, onOpenPhoto }: {
   data: AdminData; product: Product | null;
-  run: (action: () => Promise<void>, success: string) => Promise<void>;
+  run: (action: () => Promise<void>, success: string) => Promise<boolean>;
   onDone: () => void;
   onOpenPhoto: (photo: LightboxPhoto) => void;
 }) {
@@ -954,7 +1117,7 @@ interface OrderImportResult {
 }
 
 function OrderTransferPanel({ run }: {
-  run: (action: () => Promise<void>, success: string) => Promise<void>;
+  run: (action: () => Promise<void>, success: string) => Promise<boolean>;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [fileInputKey, setFileInputKey] = useState(0);
@@ -1097,7 +1260,7 @@ function OrderTransferPanel({ run }: {
 
 function StoreTab({ data, canAdmin, run, onOpenPhoto }: {
   data: AdminData; canAdmin: boolean;
-  run: (action: () => Promise<void>, success: string) => Promise<void>;
+  run: (action: () => Promise<void>, success: string) => Promise<boolean>;
   onOpenPhoto: (photo: LightboxPhoto) => void;
 }) {
   const [store, setStore] = useState({
@@ -1108,6 +1271,7 @@ function StoreTab({ data, canAdmin, run, onOpenPhoto }: {
     logoUrl: data.store.logoUrl || "",
   });
   const [member, setMember] = useState({ email: "", role: "staff" as Role, active: true });
+  const [memberConfirmation, setMemberConfirmation] = useState<ReturnType<typeof memberAccessConfirmation> | null>(null);
   const siteUrl = typeof window !== "undefined" ? window.location.origin : "";
 
   async function copy(text: string) {
@@ -1169,17 +1333,22 @@ function StoreTab({ data, canAdmin, run, onOpenPhoto }: {
         <h2>Equipe</h2>
         <p className="muted">Adicione o email da pessoa e o papel. Depois ela cria a conta em /gestao com o mesmo email e já entra autorizada.</p>
         {canAdmin && (
-          <form onSubmit={(event) => {
+          <form onSubmit={async (event) => {
             event.preventDefault();
-            void run(async () => {
-              await api("/api/admin/members", { method: "POST", body: JSON.stringify(member) });
+            setMemberConfirmation(null);
+            const submitted = { ...member };
+            const ok = await run(async () => {
+              await api("/api/admin/members", { method: "POST", body: JSON.stringify(submitted) });
+            }, "Acesso cadastrado.");
+            if (ok) {
+              setMemberConfirmation(memberAccessConfirmation(submitted.email, submitted.role));
               setMember({ email: "", role: "staff", active: true });
-            }, "Pessoa adicionada à equipe.");
+            }
           }}>
             <div className="form-grid">
-              <div className="field full"><label>Email</label><input type="email" value={member.email} onChange={(e) => setMember({ ...member, email: e.target.value })} required /></div>
-              <div className="field"><label>Papel</label>
-                <select value={member.role} onChange={(e) => setMember({ ...member, role: e.target.value as Role })}>
+              <div className="field full"><label htmlFor="member-email">Email</label><input id="member-email" type="email" autoComplete="email" value={member.email} onChange={(e) => setMember({ ...member, email: e.target.value })} required /></div>
+              <div className="field"><label htmlFor="member-role">Papel</label>
+                <select id="member-role" value={member.role} onChange={(e) => setMember({ ...member, role: e.target.value as Role })}>
                   <option value="staff">Equipe</option>
                   <option value="admin">Administrador</option>
                   {data.member.role === "owner" && <option value="owner">Proprietária</option>}
@@ -1189,11 +1358,20 @@ function StoreTab({ data, canAdmin, run, onOpenPhoto }: {
             <button className="btn btn-wide" type="submit" style={{ marginTop: "1rem" }}>Adicionar à equipe</button>
           </form>
         )}
+        {memberConfirmation && (
+          <div style={{ marginTop: "1rem" }}>
+            <SuccessConfirmation {...memberConfirmation} />
+          </div>
+        )}
         <div className="card-list" style={{ marginTop: "1rem" }}>
           {data.members.map((item) => (
             <div className="cart-line member-row" key={item.id}>
               <span>{item.email}<br /><small className="muted">{roleLabels[item.role]} · {item.active ? "ativo" : "inativo"}{item.authUserId ? " · conta vinculada" : " · aguardando cadastro"}</small></span>
-              {canAdmin && item.id !== data.member.id && (
+              {item.role === "owner" ? (
+                <span className="member-protected" title="Ninguém pode excluir, desativar ou rebaixar um proprietário">
+                  <span aria-hidden="true">🔒</span> Proprietário protegido
+                </span>
+              ) : canAdmin && item.id !== data.member.id && (
                 <span className="member-actions">
                   <select value={item.role} aria-label={`Papel de ${item.email}`} onChange={(e) => void run(async () => {
                     await api(`/api/admin/members/${item.id}`, {

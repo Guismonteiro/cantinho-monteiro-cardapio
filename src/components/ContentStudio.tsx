@@ -40,7 +40,7 @@ export interface ContentStudioData {
 }
 
 type Request = (url: string, init?: RequestInit) => Promise<unknown>;
-type Run = (action: () => Promise<void>, success: string) => Promise<void>;
+type Run = (action: () => Promise<void>, success: string) => Promise<boolean>;
 
 interface IdeaDraft {
   productId: string | null;

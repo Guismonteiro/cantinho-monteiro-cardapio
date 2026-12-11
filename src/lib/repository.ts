@@ -11,6 +11,7 @@ import {
 import { addDays, dateInSaoPaulo, parseDateTimeInput, slugify, todayInSaoPaulo } from "./format";
 import { normalizePhone } from "./validation";
 import { buildStandardCaption } from "./captions";
+import { isProtectedOwner, ownerProtectionViolation } from "./member-protection";
 import {
   DEFAULT_CONTENT_CTA,
   WEEK_CONTENT_PLAN,
@@ -634,24 +635,45 @@ export async function saveMember(context: AuthorizedContext, input: { email: str
     throw new AppError("Somente a proprietária pode conceder papel de proprietária.", 403, "owner_required");
   }
   const sql = getSql();
+  const email = input.email.trim().toLowerCase();
+  const normalizedInput = { ...input, email };
   let id = memberId;
+
+  // Localiza tanto o alvo por id quanto qualquer membro com o email de
+  // destino. Assim o upsert por email e a troca de email não contornam a
+  // proteção de um proprietário existente.
+  const related = await sql`
+    SELECT * FROM store_members
+    WHERE store_id = ${context.store.id}
+      AND (id = ${memberId || null}::uuid OR lower(email) = ${email})` as Row[];
+  const existing = memberId ? related.find((row) => text(row.id) === memberId) : related[0];
+  if (memberId && !existing) throw new AppError("Membro não encontrado.", 404, "member_not_found");
+
+  for (const row of related) {
+    const current = {
+      email: text(row.email),
+      role: text(row.role) as Role,
+      active: Boolean(row.active),
+    };
+    const violation = ownerProtectionViolation(current, normalizedInput);
+    if (violation) throw new AppError(violation, 403, "owner_protected");
+    if (memberId && text(row.id) !== memberId && isProtectedOwner(current)) {
+      throw new AppError(
+        "Proprietário protegido: ninguém pode excluir, desativar, rebaixar ou trocar o email de um proprietário.",
+        403,
+        "owner_protected",
+      );
+    }
+  }
+
   if (memberId) {
-    const existing = await sql`
-      SELECT * FROM store_members WHERE id = ${memberId} AND store_id = ${context.store.id}` as Row[];
-    if (!existing[0]) throw new AppError("Membro não encontrado.", 404, "member_not_found");
-    if (text(existing[0].role) === "owner" && context.member.role !== "owner") {
-      throw new AppError("Somente a proprietária pode alterar outra proprietária.", 403, "owner_required");
-    }
-    if (memberId === context.member.id && (!input.active || input.role !== "owner") && context.member.role === "owner") {
-      throw new AppError("Você não pode remover seu próprio acesso de proprietária.", 400, "cannot_remove_self");
-    }
     await sql`
-      UPDATE store_members SET email = ${input.email}, role = ${input.role}, active = ${input.active}, updated_at = now()
+      UPDATE store_members SET email = ${email}, role = ${input.role}, active = ${input.active}, updated_at = now()
       WHERE id = ${memberId} AND store_id = ${context.store.id}`;
   } else {
     const rows = await sql`
       INSERT INTO store_members (store_id, email, role, active)
-      VALUES (${context.store.id}, ${input.email}, ${input.role}, ${input.active})
+      VALUES (${context.store.id}, ${email}, ${input.role}, ${input.active})
       ON CONFLICT (store_id, email) DO UPDATE SET role = EXCLUDED.role, active = EXCLUDED.active, updated_at = now()
       RETURNING id` as Row[];
     id = text(rows[0].id);
@@ -661,15 +683,21 @@ export async function saveMember(context: AuthorizedContext, input: { email: str
 }
 
 export async function deleteMember(context: AuthorizedContext, memberId: string) {
-  if (memberId === context.member.id) throw new AppError("Você não pode remover seu próprio acesso.", 400, "cannot_remove_self");
   const sql = getSql();
   const rows = await sql`
     SELECT * FROM store_members WHERE id = ${memberId} AND store_id = ${context.store.id}` as Row[];
   if (!rows[0]) throw new AppError("Membro não encontrado.", 404, "member_not_found");
-  if (text(rows[0].role) === "owner" && context.member.role !== "owner") {
-    throw new AppError("Somente a proprietária pode remover outra proprietária.", 403, "owner_required");
+  if (isProtectedOwner({ role: text(rows[0].role) as Role })) {
+    throw new AppError(
+      "Proprietário protegido: ninguém pode excluir, desativar, rebaixar ou trocar o email de um proprietário.",
+      403,
+      "owner_protected",
+    );
   }
-  await sql`UPDATE store_members SET active = false, updated_at = now() WHERE id = ${memberId}`;
+  if (memberId === context.member.id) throw new AppError("Você não pode remover seu próprio acesso.", 400, "cannot_remove_self");
+  await sql`
+    UPDATE store_members SET active = false, updated_at = now()
+    WHERE id = ${memberId} AND store_id = ${context.store.id} AND role <> 'owner'`;
   await audit(context, "member.deactivate", "store_member", memberId);
 }
 
