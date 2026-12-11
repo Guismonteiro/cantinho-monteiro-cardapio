@@ -24,6 +24,14 @@ import {
   contentArtFileName, contentArtLayout, contentArtText, contentPhotoGeometry, wrapTextLines,
 } from "@/lib/content-art";
 import type { Order } from "@/lib/types";
+import { accountIdentity } from "@/lib/account-identity";
+import { isProtectedOwner, ownerProtectionViolation } from "@/lib/member-protection";
+import {
+  memberAccessConfirmation,
+  passwordChangedConfirmation,
+  passwordResetConfirmation,
+  signupConfirmation,
+} from "@/lib/registration-confirmation";
 
 describe("telefone brasileiro", () => {
   it("normaliza e mascara WhatsApp", () => {
@@ -883,5 +891,88 @@ describe("splitter de migrations (Neon)", () => {
     expect(
       studio.some((s) => s.includes("content_ideas_store_format_status_idx")),
     ).toBe(true);
+  });
+});
+
+describe("identidade da conta logada", () => {
+  it("usa nome e iniciais com acentos", () => {
+    expect(accountIdentity({ name: "Selma Monteiro", email: "selma@example.com" })).toEqual({
+      displayName: "Selma Monteiro",
+      initials: "SM",
+      email: "selma@example.com",
+    });
+    expect(accountIdentity({ name: "Ágata Íris", email: "agata@example.com" }).initials).toBe("ÁÍ");
+  });
+
+  it("usa o email quando o nome está vazio", () => {
+    expect(accountIdentity({ name: " ", email: "guilherme.silva@example.com" })).toEqual({
+      displayName: "Guilherme Silva",
+      initials: "GS",
+      email: "guilherme.silva@example.com",
+    });
+    expect(accountIdentity({ name: "", email: "" }).displayName).toBe("Conta");
+  });
+});
+
+describe("proprietário protegido", () => {
+  const owner = { email: "selma@example.com", role: "owner" as const, active: true };
+
+  it("ninguém pode rebaixar, desativar ou trocar email de owner", () => {
+    expect(ownerProtectionViolation(owner, { ...owner, role: "admin" })).toContain("Proprietário protegido");
+    expect(ownerProtectionViolation(owner, { ...owner, role: "staff" })).toContain("Proprietário protegido");
+    expect(ownerProtectionViolation(owner, { ...owner, active: false })).toContain("Proprietário protegido");
+    expect(ownerProtectionViolation(owner, { ...owner, email: "outra@example.com" })).toContain("Proprietário protegido");
+    expect(isProtectedOwner(owner)).toBe(true);
+  });
+
+  it("permite manter owner e promover membro comum", () => {
+    expect(ownerProtectionViolation(owner, { ...owner, email: "SELMA@example.com" })).toBeNull();
+    expect(ownerProtectionViolation(
+      { email: "gui@example.com", role: "admin", active: true },
+      { email: "gui@example.com", role: "owner", active: true },
+    )).toBeNull();
+  });
+
+  it("migration 0006 bloqueia delete/update destrutivo sem impedir bootstrap", () => {
+    const sql = readFileSync(
+      new URL("../db/migrations/0006_protect_owner.sql", import.meta.url),
+      "utf8",
+    );
+    const statements = splitSqlStatements(sql);
+    expect(statements).toHaveLength(3);
+    expect(statements[0]).toContain("CREATE OR REPLACE FUNCTION protect_store_owner()");
+    expect(statements[0]).toContain("TG_OP = 'DELETE'");
+    expect(statements[0]).toContain("NEW.role <> 'owner'");
+    expect(statements[0]).toContain("NEW.active = false");
+    expect(statements[0]).toContain("lower(NEW.email) <> lower(OLD.email)");
+    expect(statements[1]).toContain("DROP TRIGGER IF EXISTS");
+    expect(statements[2]).toContain("BEFORE DELETE OR UPDATE OF role, active, email");
+  });
+});
+
+describe("confirmações de cadastro", () => {
+  it("confirma conta criada e explica autorização pendente", () => {
+    const pending = signupConfirmation("Selma Monteiro", "SELMA@example.com", false);
+    expect(pending.title).toBe("Cadastro realizado com sucesso");
+    expect(pending.summary).toContain("Selma Monteiro");
+    expect(pending.summary).toContain("selma@example.com");
+    expect(pending.nextStep).toContain("conta já existe");
+    expect(pending.nextStep).toContain("adicionar este mesmo email");
+    expect(signupConfirmation("Selma", "selma@example.com").nextStep).toContain("Entrar agora");
+  });
+
+  it("confirma acesso da equipe com email, papel e próximo passo", () => {
+    const confirmation = memberAccessConfirmation("FAMILIA@example.com", "admin");
+    expect(confirmation.title).toBe("Acesso cadastrado");
+    expect(confirmation.summary).toContain("familia@example.com");
+    expect(confirmation.summary).toContain("Administrador");
+    expect(confirmation.nextStep).toContain("exatamente este email");
+  });
+
+  it("recuperação não revela se o email existe", () => {
+    const confirmation = passwordResetConfirmation();
+    expect(confirmation.summary).toContain("Se houver uma conta");
+    expect(confirmation.nextStep).toContain("não confirmamos se um email específico está cadastrado");
+    expect(passwordChangedConfirmation().title).toBe("Senha alterada com sucesso");
   });
 });
