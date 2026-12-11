@@ -141,6 +141,16 @@ describe("mensagens e seed", () => {
     expect(entreguePendente).toContain("chave Pix");
   });
 
+  it("entregue sem horário real não inventa a data programada", () => {
+    const entregue = statusMessage({
+      ...baseOrder, status: "entregue", paymentStatus: "pago",
+      deliveredAt: null, statusChangedAt: null,
+    }, catalog.store);
+    expect(entregue).toContain("Pedido entregue.");
+    expect(entregue).not.toContain("12 de dez");
+    expect(entregue).not.toContain("12:00");
+  });
+
   it("lembrete de pagamento é curto e referencia só o necessário", () => {
     const reminder = paymentMessage(baseOrder, catalog.store);
     expect(reminder).toContain(formatBRL(8500));
@@ -281,5 +291,31 @@ describe("importação e exportação de pedidos", () => {
     });
     expect(queries.join("\n")).toContain("existing.source_external_id = $13");
     expect(queries.join("\n")).toContain("existing.id::text = $13");
+  });
+});
+
+
+describe("mobile premium e backfill de entrega", () => {
+  it("CSS impede overflow e usa navegação inferior no celular", () => {
+    const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
+    expect(css).toContain("overflow-x: clip");
+    expect(css).toContain("*, *::before, *::after");
+    expect(css).toContain("min-width: 0");
+    expect(css).toContain('input[type="date"]');
+    expect(css).toContain('input[type="datetime-local"]');
+    expect(css).toContain("font-size: 16px");
+    expect(css).toContain("position: fixed");
+    expect(css).toContain("grid-template-columns: repeat(5, minmax(0, 1fr))");
+    expect(css).toContain("env(safe-area-inset-bottom)");
+  });
+
+  it("migration preenche delivered_at sem usar a data programada", () => {
+    const sql = readFileSync(
+      new URL("../db/migrations/0003_backfill_delivered_at.sql", import.meta.url),
+      "utf8",
+    );
+    expect(sql).toContain("COALESCE(status_changed_at, updated_at)");
+    expect(sql).toContain("delivered_at IS NULL");
+    expect(sql).not.toMatch(/SET delivered_at = delivery_date/);
   });
 });
