@@ -1,10 +1,28 @@
 import { cleanArtDescriptionText } from "./captions";
-import { contentFormat, contentTemplate } from "./content-studio";
+import {
+  contentFormat,
+  contentPhotoFit,
+  contentTemplate,
+  normalizeContentPhotoPosition,
+  normalizeContentPhotoZoom,
+} from "./content-studio";
 import { formatBRL, slugify } from "./format";
-import type { ContentFormat, ContentIdea, Product, Store } from "./types";
+import type {
+  ContentFormat,
+  ContentIdea,
+  ContentPhotoFit,
+  Product,
+  Store,
+} from "./types";
 
 export interface ContentArtInput {
-  idea: Pick<ContentIdea, "title" | "caption" | "format" | "template" | "headline" | "cta" | "photoUrl">;
+  idea: Pick<
+    ContentIdea,
+    "title" | "caption" | "format" | "template" | "headline" | "cta" | "photoUrl"
+  > & Partial<Pick<
+    ContentIdea,
+    "photoFit" | "photoZoom" | "photoPositionX" | "photoPositionY"
+  >>;
   product?: Product | null;
   store: Store;
 }
@@ -23,6 +41,13 @@ export interface ContentArtText {
  * usa escala maior para manter textos e logo nítidos depois da compressão
  * do Instagram/WhatsApp.
  */
+export interface ContentArtRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface ContentArtLayout {
   format: ContentFormat;
   width: number;
@@ -30,8 +55,10 @@ export interface ContentArtLayout {
   exportScale: number;
   exportWidth: number;
   exportHeight: number;
-  /** Fração da altura em que a foto aparece sem o painel por cima. */
+  /** Fração da altura reservada à moldura da foto, sem o painel por cima. */
   photoVisibleRatio: number;
+  photoFrame: ContentArtRect & { radius: number };
+  panelY: number;
   panelHeight: number;
   panelBottom: number;
   panelInsetX: number;
@@ -43,14 +70,27 @@ export interface ContentArtLayout {
 
 export const CONTENT_ART_EXPORT_SCALE = 1.5;
 export const CONTENT_ART_MIME_TYPE = "image/jpeg";
+/** Diferença máxima de proporção para o automático ainda preencher a moldura. */
+export const CONTENT_PHOTO_AUTO_FILL_MAX_RATIO = 1.18;
 
 export function contentArtLayout(formatId: string | null | undefined): ContentArtLayout {
   const format = contentFormat(formatId);
   const tall = format.height / format.width > 1.5;
   const square = format.height === format.width;
 
-  const panelHeight = tall ? 470 : square ? 322 : 400;
-  const panelBottom = tall ? 64 : square ? 22 : 30;
+  const panelHeight = tall ? 440 : square ? 314 : 390;
+  const panelBottom = tall ? 56 : square ? 22 : 28;
+  const panelY = format.height - panelBottom - panelHeight;
+  const panelInsetX = tall ? 42 : square ? 36 : 38;
+  const frameTop = tall ? 150 : square ? 42 : 46;
+  const frameGap = tall ? 42 : square ? 30 : 32;
+  const photoFrame = {
+    x: panelInsetX,
+    y: frameTop,
+    width: format.width - panelInsetX * 2,
+    height: panelY - frameGap - frameTop,
+    radius: tall ? 46 : square ? 36 : 42,
+  };
 
   return {
     format: format.id,
@@ -59,15 +99,93 @@ export function contentArtLayout(formatId: string | null | undefined): ContentAr
     exportScale: CONTENT_ART_EXPORT_SCALE,
     exportWidth: Math.round(format.width * CONTENT_ART_EXPORT_SCALE),
     exportHeight: Math.round(format.height * CONTENT_ART_EXPORT_SCALE),
-    photoVisibleRatio: (format.height - panelHeight - panelBottom) / format.height,
+    photoVisibleRatio: photoFrame.height / format.height,
+    photoFrame,
+    panelY,
     panelHeight,
     panelBottom,
-    panelInsetX: tall ? 42 : square ? 34 : 38,
+    panelInsetX,
     panelRadius: tall ? 46 : square ? 36 : 42,
-    // Selo pequeno: a marca não cobre o produto nem leva nome sobre a foto.
-    logoSize: tall ? 78 : square ? 68 : 72,
-    logoTop: tall ? 150 : square ? 42 : 46,
-    logoLeft: tall ? 48 : square ? 42 : 44,
+    // Selo pequeno no canto da moldura: a marca não cobre o produto.
+    logoSize: tall ? 72 : square ? 62 : 66,
+    logoTop: frameTop + (tall ? 26 : 22),
+    logoLeft: panelInsetX + (tall ? 26 : 22),
+  };
+}
+
+export interface ContentPhotoSettings {
+  fit?: ContentPhotoFit | string | null;
+  zoom?: number | null;
+  positionX?: number | null;
+  positionY?: number | null;
+}
+
+export interface ContentPhotoGeometry extends ContentArtRect {
+  requestedFit: ContentPhotoFit;
+  resolvedFit: "inteira" | "preencher";
+  scale: number;
+  zoom: number;
+  positionX: number;
+  positionY: number;
+  /** Verdadeiro quando a foto inteira cabe dentro da moldura. */
+  wholePhotoVisible: boolean;
+}
+
+/**
+ * Geometria única da foto para prévia e canvas. No automático, proporções
+ * próximas preenchem com crop suave; proporções incompatíveis usam contain,
+ * sem forçar zoom nem cortar o produto.
+ */
+export function contentPhotoGeometry({
+  imageWidth,
+  imageHeight,
+  frame,
+  fit,
+  zoom,
+  positionX,
+  positionY,
+}: {
+  imageWidth: number;
+  imageHeight: number;
+  frame: ContentArtRect;
+} & ContentPhotoSettings): ContentPhotoGeometry {
+  const safeImageWidth = Math.max(1, imageWidth || 1);
+  const safeImageHeight = Math.max(1, imageHeight || 1);
+  const requestedFit = contentPhotoFit(fit || undefined);
+  const normalizedZoom = normalizeContentPhotoZoom(zoom);
+  const normalizedPositionX = normalizeContentPhotoPosition(positionX);
+  const normalizedPositionY = normalizeContentPhotoPosition(positionY);
+  const imageRatio = safeImageWidth / safeImageHeight;
+  const frameRatio = frame.width / frame.height;
+  const ratioDifference = Math.max(imageRatio / frameRatio, frameRatio / imageRatio);
+  const resolvedFit = requestedFit === "automatico"
+    ? (ratioDifference <= CONTENT_PHOTO_AUTO_FILL_MAX_RATIO ? "preencher" : "inteira")
+    : requestedFit;
+  const baseScale = resolvedFit === "preencher"
+    ? Math.max(frame.width / safeImageWidth, frame.height / safeImageHeight)
+    : Math.min(frame.width / safeImageWidth, frame.height / safeImageHeight);
+  const scale = baseScale * (normalizedZoom / 100);
+  const width = safeImageWidth * scale;
+  const height = safeImageHeight * scale;
+  const x = frame.x + (frame.width - width) * (normalizedPositionX / 100);
+  const y = frame.y + (frame.height - height) * (normalizedPositionY / 100);
+
+  return {
+    requestedFit,
+    resolvedFit,
+    scale,
+    zoom: normalizedZoom,
+    positionX: normalizedPositionX,
+    positionY: normalizedPositionY,
+    x,
+    y,
+    width,
+    height,
+    wholePhotoVisible:
+      x >= frame.x - 0.5
+      && y >= frame.y - 0.5
+      && x + width <= frame.x + frame.width + 0.5
+      && y + height <= frame.y + frame.height + 0.5,
   };
 }
 
@@ -219,21 +337,22 @@ function roundRect(
 }
 
 /**
- * Crop cover com foco levemente acima do centro, onde normalmente fica o
- * prato/produto. A foto recebe um realce leve de contraste/cor para manter
- * presença depois da compressão das redes sociais.
+ * Crop cover usado no fundo desfocado e no logo. A foto principal usa
+ * contentPhotoGeometry, para não forçar zoom quando a proporção não combina.
  */
 function drawCover(
   ctx: CanvasRenderingContext2D,
   image: HTMLImageElement,
   x: number, y: number, width: number, height: number,
-  focalY = 0.42,
+  focalY = 0.5,
   enhance = false,
+  focalX = 0.5,
+  extraScale = 1,
 ) {
-  const scale = Math.max(width / image.naturalWidth, height / image.naturalHeight);
+  const scale = Math.max(width / image.naturalWidth, height / image.naturalHeight) * extraScale;
   const drawWidth = image.naturalWidth * scale;
   const drawHeight = image.naturalHeight * scale;
-  const offsetX = x + (width - drawWidth) / 2;
+  const offsetX = x + (width - drawWidth) * focalX;
   const offsetY = y + (height - drawHeight) * focalY;
   ctx.save();
   ctx.beginPath();
@@ -248,6 +367,134 @@ function drawCover(
   }
   ctx.drawImage(image, offsetX, offsetY, drawWidth, drawHeight);
   ctx.restore();
+}
+
+/**
+ * Fundo premium feito da própria foto: reduz drasticamente, amplia com
+ * suavização e escurece. Funciona mesmo onde canvas filter/blur é limitado;
+ * a foto principal é desenhada depois, nítida e sem esse tratamento.
+ */
+function drawBlurredCover(
+  ctx: CanvasRenderingContext2D,
+  image: HTMLImageElement,
+  x: number, y: number, width: number, height: number,
+  darkness = 0.34,
+) {
+  const small = document.createElement("canvas");
+  small.width = Math.max(36, Math.round(width / 24));
+  small.height = Math.max(36, Math.round(height / 24));
+  const smallCtx = small.getContext("2d");
+  if (!smallCtx) {
+    drawCover(ctx, image, x, y, width, height, 0.5, false, 0.5, 1.12);
+  } else {
+    smallCtx.imageSmoothingEnabled = true;
+    smallCtx.imageSmoothingQuality = "high";
+    drawCover(smallCtx, image, 0, 0, small.width, small.height, 0.5, false, 0.5, 1.08);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, width, height);
+    ctx.clip();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    try {
+      ctx.filter = "blur(18px) saturate(1.16) brightness(.82)";
+    } catch {
+      // A redução/ampliação acima já produz o desfoque de reserva.
+    }
+    const overscan = 56;
+    ctx.drawImage(small, x - overscan, y - overscan, width + overscan * 2, height + overscan * 2);
+    ctx.restore();
+  }
+
+  const veil = ctx.createLinearGradient(x, y, x, y + height);
+  veil.addColorStop(0, `rgba(18,24,12,${darkness * 0.72})`);
+  veil.addColorStop(0.55, `rgba(18,24,12,${darkness * 0.42})`);
+  veil.addColorStop(1, `rgba(18,24,12,${darkness})`);
+  ctx.fillStyle = veil;
+  ctx.fillRect(x, y, width, height);
+}
+
+function drawFramedPhoto(
+  ctx: CanvasRenderingContext2D,
+  image: HTMLImageElement,
+  layout: ContentArtLayout,
+  settings: ContentPhotoSettings,
+) {
+  const frame = layout.photoFrame;
+  const geometry = contentPhotoGeometry({
+    imageWidth: image.naturalWidth,
+    imageHeight: image.naturalHeight,
+    frame,
+    ...settings,
+  });
+
+  // Quando a foto está inteira, ela vira um card nítido sobre o fundo
+  // desfocado, sem uma moldura vazia gigante ao redor. A moldura completa
+  // só aparece quando o usuário escolhe preencher ou aplica zoom.
+  if (!geometry.wholePhotoVisible) {
+    ctx.save();
+    ctx.shadowColor = "rgba(10,14,7,.42)";
+    ctx.shadowBlur = 48;
+    ctx.shadowOffsetY = 22;
+    ctx.fillStyle = "rgba(18,24,12,.72)";
+    roundRect(ctx, frame.x, frame.y, frame.width, frame.height, frame.radius);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.save();
+  roundRect(ctx, frame.x, frame.y, frame.width, frame.height, frame.radius);
+  ctx.clip();
+  if (!geometry.wholePhotoVisible) {
+    drawBlurredCover(ctx, image, frame.x, frame.y, frame.width, frame.height, 0.3);
+  }
+
+  // Foto principal nítida, exatamente na geometria usada pela prévia.
+  const photoRadius = geometry.wholePhotoVisible
+    ? Math.min(38, geometry.width / 2, geometry.height / 2)
+    : frame.radius;
+  ctx.save();
+  if (geometry.wholePhotoVisible) {
+    ctx.shadowColor = "rgba(10,14,7,.38)";
+    ctx.shadowBlur = 34;
+    ctx.shadowOffsetY = 14;
+  }
+  roundRect(ctx, geometry.x, geometry.y, geometry.width, geometry.height, photoRadius);
+  ctx.clip();
+  try {
+    ctx.filter = "contrast(1.045) saturate(1.07) brightness(1.012)";
+  } catch {
+    // Sem canvas filter, mantém a foto original.
+  }
+  ctx.drawImage(image, geometry.x, geometry.y, geometry.width, geometry.height);
+  ctx.restore();
+
+  if (geometry.wholePhotoVisible) {
+    roundRect(ctx, geometry.x, geometry.y, geometry.width, geometry.height, photoRadius);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(255,253,247,.82)";
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  if (!geometry.wholePhotoVisible) {
+    roundRect(ctx, frame.x, frame.y, frame.width, frame.height, frame.radius);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(255,253,247,.72)";
+    ctx.stroke();
+    roundRect(
+      ctx,
+      frame.x + 5,
+      frame.y + 5,
+      frame.width - 10,
+      frame.height - 10,
+      Math.max(0, frame.radius - 5),
+    );
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "rgba(179,134,60,.55)";
+    ctx.stroke();
+  }
+  return geometry;
 }
 
 function fitFontSize(
@@ -300,9 +547,10 @@ async function encodeArt(canvas: HTMLCanvasElement): Promise<Blob> {
 }
 
 /**
- * Gera a arte premium: foto protagonista em tela cheia, logo apenas como
- * selo pequeno e painel inferior compacto/flutuante. Exporta em 1,5×
- * (1620px de largura) em JPEG de alta qualidade.
+ * Gera a arte premium: fundo desfocado da própria foto, produto inteiro e
+ * nítido em moldura arredondada, logo apenas como selo pequeno e painel
+ * inferior compacto sem cobrir a foto. Exporta em 1,5× (1620px de largura)
+ * em JPEG de alta qualidade.
  */
 export async function renderContentArt(input: ContentArtInput): Promise<Blob> {
   const layout = contentArtLayout(input.idea.format);
@@ -328,38 +576,45 @@ export async function renderContentArt(input: ContentArtInput): Promise<Blob> {
     store.logoUrl ? loadImage(store.logoUrl) : Promise.resolve(null),
   ]);
 
-  // Fundo de segurança atrás da foto/painel.
+  // Fundo premium: a própria foto desfocada/escurecida preenche o formato,
+  // enquanto a foto principal aparece inteira e nítida dentro da moldura.
   const background = ctx.createLinearGradient(0, 0, W, H);
   background.addColorStop(0, template.panelAlt);
   background.addColorStop(1, template.panel);
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, W, H);
 
-  // Foto protagonista, sem véu escuro sobre o produto.
   if (photo) {
-    drawCover(ctx, photo, 0, 0, W, H, 0.42, true);
+    drawBlurredCover(ctx, photo, 0, 0, W, H, 0.42);
+    drawFramedPhoto(ctx, photo, layout, {
+      fit: input.idea.photoFit,
+      zoom: input.idea.photoZoom,
+      positionX: input.idea.photoPositionX,
+      positionY: input.idea.photoPositionY,
+    });
   } else {
-    const placeholder = ctx.createLinearGradient(0, 0, W, H);
+    const frame = layout.photoFrame;
+    const placeholder = ctx.createLinearGradient(frame.x, frame.y, frame.x, frame.y + frame.height);
     placeholder.addColorStop(0, "#f3e7cf");
     placeholder.addColorStop(1, "#dfeccf");
+    ctx.save();
+    ctx.shadowColor = "rgba(10,14,7,.34)";
+    ctx.shadowBlur = 42;
+    ctx.shadowOffsetY = 18;
     ctx.fillStyle = placeholder;
-    ctx.fillRect(0, 0, W, H);
+    roundRect(ctx, frame.x, frame.y, frame.width, frame.height, frame.radius);
+    ctx.fill();
+    ctx.restore();
     ctx.fillStyle = "#214319";
     ctx.font = `700 54px ${SERIF}`;
     ctx.textAlign = "center";
-    ctx.fillText(store.name, W / 2, H * 0.36);
+    ctx.fillText(store.name, W / 2, frame.y + frame.height / 2);
     ctx.textAlign = "left";
   }
 
-  // Sombra suave apenas atrás do painel, para separá-lo da foto.
   const panelX = layout.panelInsetX;
-  const panelY = H - layout.panelBottom - layout.panelHeight;
+  const panelY = layout.panelY;
   const panelWidth = W - layout.panelInsetX * 2;
-  const shadowGradient = ctx.createLinearGradient(0, panelY - 150, 0, H);
-  shadowGradient.addColorStop(0, "rgba(18,24,12,0)");
-  shadowGradient.addColorStop(1, "rgba(18,24,12,.28)");
-  ctx.fillStyle = shadowGradient;
-  ctx.fillRect(0, panelY - 150, W, H - panelY + 150);
 
   // Logo discreto: só o selo circular, sem nome/tagline sobre a foto.
   if (logo) {
@@ -420,10 +675,10 @@ export async function renderContentArt(input: ContentArtInput): Promise<Blob> {
   ctx.stroke();
 
   const metrics = tall
-    ? { padX: 48, padTop: 32, padBottom: 28, gap: 15, seal: 34, headline: 68, description: 35, action: 70, footer: 34 }
+    ? { padX: 48, padTop: 28, padBottom: 24, gap: 12, seal: 34, headline: 64, description: 34, action: 78, footer: 32 }
     : square
-      ? { padX: 40, padTop: 23, padBottom: 20, gap: 10, seal: 30, headline: 52, description: 30, action: 58, footer: 28 }
-      : { padX: 44, padTop: 28, padBottom: 24, gap: 12, seal: 32, headline: 61, description: 33, action: 64, footer: 31 };
+      ? { padX: 40, padTop: 21, padBottom: 18, gap: 9, seal: 30, headline: 50, description: 29, action: 64, footer: 27 }
+      : { padX: 44, padTop: 26, padBottom: 22, gap: 11, seal: 32, headline: 58, description: 32, action: 72, footer: 30 };
   const contentX = panelX + metrics.padX;
   const contentWidth = panelWidth - metrics.padX * 2;
   const innerHeight = layout.panelHeight - metrics.padTop - metrics.padBottom;
@@ -503,49 +758,70 @@ export async function renderContentArt(input: ContentArtInput): Promise<Blob> {
   }
   y += gap;
 
-  // Ação: tamanho como chip e CTA ocupando o restante.
+  // Ação: chip de tamanho contido e CTA com espaço real para o texto inteiro.
   let ctaX = contentX;
   let ctaWidth = contentWidth;
   if (text.sizeLabel) {
-    ctx.font = `800 ${square ? 26 : 29}px ${SANS}`;
-    const sizeText = truncateToWidth(ctx, text.sizeLabel, contentWidth * 0.36);
-    const sizeWidth = Math.min(contentWidth * 0.42, ctx.measureText(sizeText).width + 44);
+    const maxSizeWidth = contentWidth * 0.39;
+    const sizeFit = fitFontSize(
+      ctx, text.sizeLabel, maxSizeWidth - 40, square ? 24 : 26, 20,
+      (size) => `800 ${size}px ${SANS}`, 2,
+    );
+    ctx.font = `800 ${sizeFit.size}px ${SANS}`;
+    const widestSizeLine = Math.max(
+      ...sizeFit.lines.map((line) => ctx.measureText(line).width),
+      0,
+    );
+    const sizeWidth = Math.min(maxSizeWidth, Math.max(150, widestSizeLine + 42));
     ctx.fillStyle = template.chip;
-    roundRect(ctx, contentX, y, sizeWidth, metrics.action, metrics.action / 2);
+    roundRect(ctx, contentX, y, sizeWidth, metrics.action, 30);
     ctx.fill();
     ctx.strokeStyle = template.line;
     ctx.lineWidth = 2;
     ctx.stroke();
     ctx.fillStyle = template.chipText;
     ctx.textAlign = "center";
-    ctx.fillText(sizeText, contentX + sizeWidth / 2, y + metrics.action / 2 + (square ? 9 : 10));
-    ctaX = contentX + sizeWidth + 18;
-    ctaWidth = contentWidth - sizeWidth - 18;
+    const sizeLineHeight = sizeFit.size * 1.12;
+    const sizeStartY = y + metrics.action / 2
+      - ((sizeFit.lines.length - 1) * sizeLineHeight) / 2
+      + sizeFit.size * 0.36;
+    sizeFit.lines.forEach((line, index) => {
+      ctx.fillText(line, contentX + sizeWidth / 2, sizeStartY + index * sizeLineHeight);
+    });
+    ctaX = contentX + sizeWidth + 16;
+    ctaWidth = contentWidth - sizeWidth - 16;
   }
 
   ctx.fillStyle = template.accent;
-  roundRect(ctx, ctaX, y, ctaWidth, metrics.action, metrics.action / 2);
+  roundRect(ctx, ctaX, y, ctaWidth, metrics.action, 30);
   ctx.fill();
   ctx.fillStyle = template.accentText;
   ctx.textAlign = "center";
   const phone = store.whatsappDisplay?.trim() || "";
+  // Sem truncar: reduz a fonte e, para CTA personalizado longo, quebra em
+  // duas linhas mantendo o número visível.
   const ctaFit = fitFontSize(
-    ctx, text.cta, ctaWidth - 44, square ? 31 : 35, 26,
-    (size) => `850 ${size}px ${SANS}`, 1,
+    ctx, text.cta, ctaWidth - 40, square ? 30 : 34, 20,
+    (size) => `850 ${size}px ${SANS}`, 2,
   );
   ctx.font = `850 ${ctaFit.size}px ${SANS}`;
+  const ctaLineHeight = ctaFit.size * 1.08;
+  const phoneSize = square ? 23 : 26;
+  const ctaBlockHeight = ctaFit.lines.length * ctaLineHeight + (phone ? phoneSize * 1.18 : 0);
+  let ctaY = y + (metrics.action - ctaBlockHeight) / 2 + ctaFit.size * 0.82;
+  for (const line of ctaFit.lines) {
+    ctx.fillText(line, ctaX + ctaWidth / 2, ctaY);
+    ctaY += ctaLineHeight;
+  }
   if (phone) {
-    ctx.fillText(ctaFit.lines[0] || text.cta, ctaX + ctaWidth / 2, y + metrics.action / 2 - 3);
-    ctx.font = `800 ${square ? 24 : 27}px ${SANS}`;
-    ctx.globalAlpha = 0.92;
-    ctx.fillText(phone, ctaX + ctaWidth / 2, y + metrics.action / 2 + (square ? 25 : 29));
-    ctx.globalAlpha = 1;
-  } else {
+    ctx.font = `800 ${phoneSize}px ${SANS}`;
+    ctx.globalAlpha = 0.94;
     ctx.fillText(
-      ctaFit.lines[0] || text.cta,
+      phone,
       ctaX + ctaWidth / 2,
-      y + metrics.action / 2 + ctaFit.size * 0.36,
+      ctaY - ctaFit.size * 0.82 + phoneSize * 0.82,
     );
+    ctx.globalAlpha = 1;
   }
   ctx.textAlign = "left";
   y += metrics.action + gap;

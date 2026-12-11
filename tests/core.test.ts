@@ -17,9 +17,12 @@ import { buildStandardCaption, captionForCopy, ensureStandardCaption, standardiz
 import { seedCatalog } from "@/lib/seed";
 import { ideaSchema, isValidBrazilianPhone, maskPhone, normalizePhone, orderPatchSchema, publicOrderSchema } from "@/lib/validation";
 import {
-  CONTENT_FORMATS, CONTENT_TEMPLATES, WEEK_CONTENT_PLAN, contentFormat, contentTemplate,
+  CONTENT_FORMATS, CONTENT_PHOTO_FITS, CONTENT_TEMPLATES, WEEK_CONTENT_PLAN,
+  contentFormat, contentPhotoFit, contentTemplate,
 } from "@/lib/content-studio";
-import { contentArtFileName, contentArtLayout, contentArtText, wrapTextLines } from "@/lib/content-art";
+import {
+  contentArtFileName, contentArtLayout, contentArtText, contentPhotoGeometry, wrapTextLines,
+} from "@/lib/content-art";
 import type { Order } from "@/lib/types";
 
 describe("telefone brasileiro", () => {
@@ -458,13 +461,23 @@ describe("estúdio de conteúdo Story/Post/WhatsApp", () => {
       cta: "Encomende pelo WhatsApp",
       scheduledTime: "",
       status: "ideia",
+      photoFit: "automatico",
+      photoZoom: 100,
+      photoPositionX: 50,
+      photoPositionY: 50,
     });
     expect(ideaSchema.safeParse({
       title: "Story", format: "story-instagram", template: "claro-premium",
       scheduledTime: "18:30", headline: "Fresquinho", cta: "Peça pelo WhatsApp",
+      photoFit: "inteira", photoZoom: 125, photoPositionX: 35, photoPositionY: 65,
     }).success).toBe(true);
     expect(ideaSchema.safeParse({ title: "Story", format: "reels" }).success).toBe(false);
     expect(ideaSchema.safeParse({ title: "Story", scheduledTime: "25:99" }).success).toBe(false);
+    expect(ideaSchema.safeParse({ title: "Story", photoFit: "cortar" }).success).toBe(false);
+    expect(ideaSchema.safeParse({ title: "Story", photoZoom: 99 }).success).toBe(false);
+    expect(ideaSchema.safeParse({ title: "Story", photoZoom: 201 }).success).toBe(false);
+    expect(ideaSchema.safeParse({ title: "Story", photoPositionX: -1 }).success).toBe(false);
+    expect(ideaSchema.safeParse({ title: "Story", photoPositionY: 101 }).success).toBe(false);
   });
 
   it("gerar semana mistura Story, Post, Status e Mensagem", () => {
@@ -551,12 +564,13 @@ describe("estúdio de conteúdo Story/Post/WhatsApp", () => {
     expect(studio).toContain("prepareCaption");
     expect(studio).toContain("ensureStandardCaption");
   });
-  it("arte premium mantém foto dominante e logo discreto em todos os formatos", () => {
+  it("arte premium mantém moldura ampla, painel fora da foto e logo discreto", () => {
     for (const format of CONTENT_FORMATS) {
       const layout = contentArtLayout(format.id);
-      expect(layout.photoVisibleRatio).toBeGreaterThanOrEqual(0.68);
-      expect(layout.photoVisibleRatio).toBeLessThanOrEqual(0.78);
-      expect(layout.logoSize / layout.width).toBeLessThanOrEqual(0.075);
+      expect(layout.photoVisibleRatio).toBeGreaterThanOrEqual(0.6);
+      expect(layout.photoVisibleRatio).toBeLessThanOrEqual(0.66);
+      expect(layout.photoFrame.y + layout.photoFrame.height).toBeLessThan(layout.panelY);
+      expect(layout.logoSize / layout.width).toBeLessThanOrEqual(0.07);
       expect(layout.exportWidth).toBe(1620);
       expect(layout.exportHeight).toBe(Math.round(format.height * 1.5));
     }
@@ -564,8 +578,143 @@ describe("estúdio de conteúdo Story/Post/WhatsApp", () => {
     const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
     expect(studio).toContain("studio-preview-logo");
     expect(studio).not.toContain("studio-preview-brand\"");
-    expect(css).toContain("object-position: center 42%");
+    expect(studio).toContain("studio-preview-blurred");
+    expect(studio).toContain("studio-preview-main-photo");
+    expect(css).toContain("blur(22px)");
     expect(css).toContain("studio-preview-panel");
+  });
+
+  it("foto horizontal aparece inteira no automático em todos os formatos", () => {
+    expect(CONTENT_PHOTO_FITS.map((fit) => fit.id)).toEqual([
+      "automatico", "inteira", "preencher",
+    ]);
+    expect(contentPhotoFit("antigo")).toBe("automatico");
+
+    for (const format of CONTENT_FORMATS) {
+      const layout = contentArtLayout(format.id);
+      const geometry = contentPhotoGeometry({
+        imageWidth: 1200,
+        imageHeight: 800,
+        frame: layout.photoFrame,
+      });
+      expect(geometry.requestedFit).toBe("automatico");
+      expect(geometry.wholePhotoVisible).toBe(true);
+      expect(geometry.width / geometry.height).toBeCloseTo(1.5, 8);
+      expect(geometry.x).toBeGreaterThanOrEqual(layout.photoFrame.x - 0.5);
+      expect(geometry.y).toBeGreaterThanOrEqual(layout.photoFrame.y - 0.5);
+      expect(geometry.x + geometry.width)
+        .toBeLessThanOrEqual(layout.photoFrame.x + layout.photoFrame.width + 0.5);
+      expect(geometry.y + geometry.height)
+        .toBeLessThanOrEqual(layout.photoFrame.y + layout.photoFrame.height + 0.5);
+      // Sem upscale além da largura da moldura para a foto horizontal padrão.
+      expect(geometry.width).toBeLessThanOrEqual(layout.photoFrame.width + 0.5);
+    }
+
+    const status = contentArtLayout("status-whatsapp");
+    const statusGeometry = contentPhotoGeometry({
+      imageWidth: 1200,
+      imageHeight: 800,
+      frame: status.photoFrame,
+    });
+    expect(statusGeometry.resolvedFit).toBe("inteira");
+    expect(statusGeometry.width).toBeCloseTo(status.photoFrame.width, 6);
+    expect(statusGeometry.height).toBeCloseTo(status.photoFrame.width / 1.5, 6);
+  });
+
+  it("automático preenche proporção próxima e respeita zoom/posição", () => {
+    const squareLayout = contentArtLayout("mensagem-whatsapp");
+    const close = contentPhotoGeometry({
+      imageWidth: 1200,
+      imageHeight: 800,
+      frame: squareLayout.photoFrame,
+    });
+    expect(close.resolvedFit).toBe("preencher");
+    expect(close.wholePhotoVisible).toBe(true);
+
+    const vertical = contentPhotoGeometry({
+      imageWidth: 800,
+      imageHeight: 1200,
+      frame: contentArtLayout("story-instagram").photoFrame,
+    });
+    expect(vertical.resolvedFit).toBe("inteira");
+    expect(vertical.wholePhotoVisible).toBe(true);
+    expect(vertical.height).toBeCloseTo(contentArtLayout("story-instagram").photoFrame.height, 6);
+
+    const frame = contentArtLayout("status-whatsapp").photoFrame;
+    const filled = contentPhotoGeometry({
+      imageWidth: 1200,
+      imageHeight: 800,
+      frame,
+      fit: "preencher",
+      zoom: 125,
+      positionX: 0,
+      positionY: 100,
+    });
+    expect(filled.resolvedFit).toBe("preencher");
+    expect(filled.wholePhotoVisible).toBe(false);
+    expect(filled.x).toBeCloseTo(frame.x, 6);
+    expect(filled.y + filled.height).toBeCloseTo(frame.y + frame.height, 6);
+    expect(filled.width).toBeGreaterThan(frame.width);
+    expect(filled.height).toBeGreaterThan(frame.height);
+
+    const zoomedWhole = contentPhotoGeometry({
+      imageWidth: 1200,
+      imageHeight: 800,
+      frame,
+      fit: "inteira",
+      zoom: 150,
+      positionX: 50,
+      positionY: 50,
+    });
+    expect(zoomedWhole.width).toBeCloseTo(frame.width * 1.5, 6);
+    expect(zoomedWhole.wholePhotoVisible).toBe(false);
+  });
+
+  it("migration 0005 persiste enquadramento sem dollar-quoting", () => {
+    const sql = readFileSync(
+      new URL("../db/migrations/0005_content_photo_fit.sql", import.meta.url),
+      "utf8",
+    );
+    expect(sql).toContain("ADD COLUMN IF NOT EXISTS photo_fit");
+    expect(sql).toContain("DEFAULT 'automatico'");
+    expect(sql).toContain("ADD COLUMN IF NOT EXISTS photo_zoom");
+    expect(sql).toContain("ADD COLUMN IF NOT EXISTS photo_position_x");
+    expect(sql).toContain("ADD COLUMN IF NOT EXISTS photo_position_y");
+    expect(sql).not.toContain("$$");
+    expect(sql).not.toMatch(/^\s*DO\b/m);
+    for (const constraint of [
+      "content_ideas_photo_fit_check",
+      "content_ideas_photo_zoom_check",
+      "content_ideas_photo_position_x_check",
+      "content_ideas_photo_position_y_check",
+    ]) {
+      expect(sql).toContain(`DROP CONSTRAINT IF EXISTS ${constraint}`);
+      expect(sql).toContain(`ADD CONSTRAINT ${constraint}`);
+    }
+    const repository = readFileSync(new URL("../src/lib/repository.ts", import.meta.url), "utf8");
+    expect(repository).toContain("photo_fit = ${photoFit}");
+    expect(repository).toContain("photo_position_y = ${photoPositionY}");
+  });
+
+  it("controles de foto e CTA completo estão na prévia e no canvas", () => {
+    const studio = readFileSync(new URL("../src/components/ContentStudio.tsx", import.meta.url), "utf8");
+    const art = readFileSync(new URL("../src/lib/content-art.ts", import.meta.url), "utf8");
+    const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
+    expect(studio).toContain("Enquadramento da foto");
+    expect(CONTENT_PHOTO_FITS.map((fit) => fit.label)).toContain("Mostrar inteira");
+    expect(studio).toContain("Zoom da foto");
+    expect(studio).toContain("Posição horizontal");
+    expect(studio).toContain("Posição vertical");
+    expect(studio).toContain("Centralizar");
+    expect(studio).toContain("contentPhotoGeometry");
+    expect(art).toContain("drawBlurredCover");
+    expect(art).toContain("drawFramedPhoto");
+    expect(art).not.toContain("truncateToWidth(ctx, text.cta");
+    expect(art).not.toContain("truncateToWidth(ctx, text.sizeLabel");
+    expect(css).toContain(".photo-fit-selector");
+    expect(css).toContain(".photo-range-control input[type=\"range\"]");
+    expect(css).not.toMatch(/\.studio-preview-cta strong \{[^}]*text-overflow: ellipsis/s);
+    expect(css).toContain("white-space: normal; text-wrap: balance");
   });
 
   it("legenda antiga do WhatsApp é padronizada e edição manual padronizada é preservada", () => {
@@ -701,10 +850,11 @@ describe("splitter de migrations (Neon)", () => {
     }
     const studio = captured.filter((s) => s.includes("content_ideas"));
     expect(studio.some((s) => s.includes("ADD COLUMN IF NOT EXISTS format"))).toBe(true);
+    expect(studio.some((s) => s.includes("ADD COLUMN IF NOT EXISTS photo_fit"))).toBe(true);
     expect(
       studio.filter((s) => s.includes("DROP CONSTRAINT IF EXISTS")),
-    ).toHaveLength(3);
-    expect(studio.filter((s) => s.includes("ADD CONSTRAINT"))).toHaveLength(3);
+    ).toHaveLength(7);
+    expect(studio.filter((s) => s.includes("ADD CONSTRAINT"))).toHaveLength(7);
     expect(
       studio.some((s) => s.includes("content_ideas_store_format_status_idx")),
     ).toBe(true);

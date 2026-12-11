@@ -1,4 +1,4 @@
-import type { ContentFormat, ContentTemplate } from "./types";
+import type { ContentFormat, ContentPhotoFit, ContentTemplate } from "./types";
 
 export interface ContentFormatDefinition {
   id: ContentFormat;
@@ -135,6 +135,58 @@ export function contentTemplate(id: string | null | undefined): ContentTemplateD
 export const DEFAULT_CONTENT_FORMAT: ContentFormat = "post-instagram";
 export const DEFAULT_CONTENT_TEMPLATE: ContentTemplate = "classico-verde";
 export const DEFAULT_CONTENT_CTA = "Encomende pelo WhatsApp";
+export const DEFAULT_CONTENT_PHOTO_FIT: ContentPhotoFit = "automatico";
+export const DEFAULT_CONTENT_PHOTO_ZOOM = 100;
+export const DEFAULT_CONTENT_PHOTO_POSITION = 50;
+
+export interface ContentPhotoFitDefinition {
+  id: ContentPhotoFit;
+  label: string;
+  description: string;
+}
+
+export const CONTENT_PHOTO_FITS: ContentPhotoFitDefinition[] = [
+  {
+    id: "automatico",
+    label: "Automático",
+    description: "Recomendado: mostra inteira quando o formato não combina",
+  },
+  {
+    id: "inteira",
+    label: "Mostrar inteira",
+    description: "Produto completo, com fundo desfocado da própria foto",
+  },
+  {
+    id: "preencher",
+    label: "Preencher",
+    description: "Ocupa a moldura e pode cortar as bordas",
+  },
+];
+
+export const CONTENT_PHOTO_FIT_IDS = CONTENT_PHOTO_FITS.map((fit) => fit.id) as [
+  ContentPhotoFit,
+  ...ContentPhotoFit[],
+];
+
+export function contentPhotoFit(id: string | null | undefined): ContentPhotoFit {
+  return CONTENT_PHOTO_FITS.some((fit) => fit.id === id)
+    ? id as ContentPhotoFit
+    : DEFAULT_CONTENT_PHOTO_FIT;
+}
+
+export function normalizeContentPhotoZoom(value: unknown): number {
+  const zoom = Number(value);
+  return Number.isFinite(zoom)
+    ? Math.min(200, Math.max(100, Math.round(zoom)))
+    : DEFAULT_CONTENT_PHOTO_ZOOM;
+}
+
+export function normalizeContentPhotoPosition(value: unknown): number {
+  const position = Number(value);
+  return Number.isFinite(position)
+    ? Math.min(100, Math.max(0, Math.round(position)))
+    : DEFAULT_CONTENT_PHOTO_POSITION;
+}
 
 /** Mistura usada ao gerar a semana: Story, Post, Status e Mensagem se alternam. */
 export const WEEK_CONTENT_PLAN: {

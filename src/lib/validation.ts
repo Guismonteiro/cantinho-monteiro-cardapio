@@ -126,6 +126,10 @@ export const ideaSchema = z.object({
   ]).default("classico-verde"),
   headline: z.string().trim().max(120).default(""),
   cta: z.string().trim().min(2).max(80).default("Encomende pelo WhatsApp"),
+  photoFit: z.enum(["automatico", "inteira", "preencher"]).default("automatico"),
+  photoZoom: z.number().int().min(100).max(200).default(100),
+  photoPositionX: z.number().int().min(0).max(100).default(50),
+  photoPositionY: z.number().int().min(0).max(100).default(50),
 });
 
 

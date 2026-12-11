@@ -82,6 +82,7 @@ export type ContentFormat =
   | "status-whatsapp"
   | "mensagem-whatsapp";
 export type ContentTemplate = "classico-verde" | "claro-premium" | "destaque-terracota";
+export type ContentPhotoFit = "automatico" | "inteira" | "preencher";
 export type ContentStatus = "ideia" | "agendado" | "postado";
 
 export interface ContentIdea {
@@ -99,6 +100,10 @@ export interface ContentIdea {
   template: ContentTemplate;
   headline: string;
   cta: string;
+  photoFit: ContentPhotoFit;
+  photoZoom: number;
+  photoPositionX: number;
+  photoPositionY: number;
   createdAt: string;
 }
 

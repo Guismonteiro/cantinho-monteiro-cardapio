@@ -2,11 +2,21 @@
 
 import { FormEvent, useMemo, useState } from "react";
 import { buildStandardCaption, captionForCopy, ensureStandardCaption } from "@/lib/captions";
-import { contentArtFileName, contentArtLayout, contentArtText, renderContentArt } from "@/lib/content-art";
+import {
+  contentArtFileName,
+  contentArtLayout,
+  contentArtText,
+  contentPhotoGeometry,
+  renderContentArt,
+} from "@/lib/content-art";
 import {
   CONTENT_FORMATS,
+  CONTENT_PHOTO_FITS,
   CONTENT_TEMPLATES,
   DEFAULT_CONTENT_CTA,
+  DEFAULT_CONTENT_PHOTO_FIT,
+  DEFAULT_CONTENT_PHOTO_POSITION,
+  DEFAULT_CONTENT_PHOTO_ZOOM,
   contentFormat,
   contentTemplate,
 } from "@/lib/content-studio";
@@ -14,6 +24,7 @@ import { formatDateBR } from "@/lib/format";
 import type {
   ContentFormat,
   ContentIdea,
+  ContentPhotoFit,
   ContentStatus,
   ContentTemplate,
   Product,
@@ -43,6 +54,10 @@ interface IdeaDraft {
   template: ContentTemplate;
   headline: string;
   cta: string;
+  photoFit: ContentPhotoFit;
+  photoZoom: number;
+  photoPositionX: number;
+  photoPositionY: number;
 }
 
 const statusLabels: Record<ContentStatus, string> = {
@@ -64,6 +79,10 @@ function draftFromIdea(idea: ContentIdea): IdeaDraft {
     template: idea.template || "classico-verde",
     headline: idea.headline || "",
     cta: idea.cta || DEFAULT_CONTENT_CTA,
+    photoFit: idea.photoFit || DEFAULT_CONTENT_PHOTO_FIT,
+    photoZoom: idea.photoZoom || DEFAULT_CONTENT_PHOTO_ZOOM,
+    photoPositionX: idea.photoPositionX ?? DEFAULT_CONTENT_PHOTO_POSITION,
+    photoPositionY: idea.photoPositionY ?? DEFAULT_CONTENT_PHOTO_POSITION,
   };
 }
 
@@ -163,6 +182,10 @@ export function ContentTab({ data, run, request, onOpenPhoto }: {
         template: draft.template,
         headline: draft.headline,
         cta: draft.cta,
+        photoFit: draft.photoFit,
+        photoZoom: draft.photoZoom,
+        photoPositionX: draft.photoPositionX,
+        photoPositionY: draft.photoPositionY,
         photoUrl: product?.photoUrl || idea.photoUrl,
       },
       product,
@@ -496,6 +519,72 @@ export function ContentTab({ data, run, request, onOpenPhoto }: {
                 </div>
               </div>
 
+              <div className="studio-step photo-fit-step">
+                <div className="photo-fit-head">
+                  <span className="studio-step-label">3 · Enquadramento da foto</span>
+                  <button
+                    className="btn-ghost photo-center-button"
+                    type="button"
+                    onClick={() => updateDraft(idea, {
+                      photoZoom: DEFAULT_CONTENT_PHOTO_ZOOM,
+                      photoPositionX: DEFAULT_CONTENT_PHOTO_POSITION,
+                      photoPositionY: DEFAULT_CONTENT_PHOTO_POSITION,
+                    })}
+                  >
+                    Centralizar
+                  </button>
+                </div>
+                <div className="photo-fit-selector" role="radiogroup" aria-label="Modo de encaixe da foto">
+                  {CONTENT_PHOTO_FITS.map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={draft.photoFit === option.id}
+                      className={draft.photoFit === option.id ? "photo-fit-option active" : "photo-fit-option"}
+                      onClick={() => updateDraft(idea, { photoFit: option.id })}
+                    >
+                      <strong>{option.label}</strong>
+                      <small>{option.description}</small>
+                    </button>
+                  ))}
+                </div>
+                <p className="studio-note">
+                  {draft.photoFit === "preencher"
+                    ? "Preencher ocupa toda a moldura e pode cortar as bordas da foto."
+                    : "A foto inteira fica visível sobre um fundo desfocado feito dela mesma, sem zoom forçado."}
+                </p>
+                <div className="photo-adjustments">
+                  <PhotoRangeControl
+                    id={`photo-zoom-${idea.id}`}
+                    label="Zoom da foto"
+                    value={draft.photoZoom}
+                    min={100}
+                    max={200}
+                    suffix="%"
+                    onChange={(photoZoom) => updateDraft(idea, { photoZoom })}
+                  />
+                  <PhotoRangeControl
+                    id={`photo-position-x-${idea.id}`}
+                    label="Posição horizontal"
+                    value={draft.photoPositionX}
+                    min={0}
+                    max={100}
+                    suffix="%"
+                    onChange={(photoPositionX) => updateDraft(idea, { photoPositionX })}
+                  />
+                  <PhotoRangeControl
+                    id={`photo-position-y-${idea.id}`}
+                    label="Posição vertical"
+                    value={draft.photoPositionY}
+                    min={0}
+                    max={100}
+                    suffix="%"
+                    onChange={(photoPositionY) => updateDraft(idea, { photoPositionY })}
+                  />
+                </div>
+              </div>
+
               {dirty && (
                 <div className="studio-savebar">
                   <span>Alterações na prévia</span>
@@ -512,7 +601,7 @@ export function ContentTab({ data, run, request, onOpenPhoto }: {
               )}
 
               <div className="studio-step">
-                <span className="studio-step-label">3 · Compartilhar</span>
+                <span className="studio-step-label">4 · Compartilhar</span>
                 <button
                   className="btn studio-share-main"
                   type="button"
@@ -729,6 +818,42 @@ export function ContentTab({ data, run, request, onOpenPhoto }: {
   );
 }
 
+function PhotoRangeControl({
+  id,
+  label,
+  value,
+  min,
+  max,
+  suffix,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  suffix: string;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <label className="photo-range-control" htmlFor={id}>
+      <span>
+        <strong>{label}</strong>
+        <output htmlFor={id}>{value}{suffix}</output>
+      </span>
+      <input
+        id={id}
+        type="range"
+        min={min}
+        max={max}
+        step={1}
+        value={value}
+        onChange={(event) => onChange(Number(event.target.value))}
+      />
+    </label>
+  );
+}
+
 function StudioPreview({ idea, draft, product, store, onOpenPhoto }: {
   idea: ContentIdea;
   draft: IdeaDraft;
@@ -747,6 +872,43 @@ function StudioPreview({ idea, draft, product, store, onOpenPhoto }: {
   });
   const tall = format.height / format.width > 1.5;
   const square = format.height === format.width;
+  const [photoSize, setPhotoSize] = useState<{ src: string; width: number; height: number } | null>(null);
+
+  const geometry = photoSize && photoSize.src === photoUrl
+    ? contentPhotoGeometry({
+      imageWidth: photoSize.width,
+      imageHeight: photoSize.height,
+      frame: layout.photoFrame,
+      fit: draft.photoFit,
+      zoom: draft.photoZoom,
+      positionX: draft.photoPositionX,
+      positionY: draft.photoPositionY,
+    })
+    : null;
+  const frameStyle = {
+    left: `${(layout.photoFrame.x / layout.width) * 100}%`,
+    top: `${(layout.photoFrame.y / layout.height) * 100}%`,
+    width: `${(layout.photoFrame.width / layout.width) * 100}%`,
+    height: `${(layout.photoFrame.height / layout.height) * 100}%`,
+    borderRadius: `${(layout.photoFrame.radius / layout.width) * 100}cqw`,
+  };
+  const mainPhotoStyle = geometry
+    ? {
+      left: `${((geometry.x - layout.photoFrame.x) / layout.photoFrame.width) * 100}%`,
+      top: `${((geometry.y - layout.photoFrame.y) / layout.photoFrame.height) * 100}%`,
+      width: `${(geometry.width / layout.photoFrame.width) * 100}%`,
+      height: `${(geometry.height / layout.photoFrame.height) * 100}%`,
+      borderRadius: geometry.wholePhotoVisible ? "3.5cqw" : "0",
+    }
+    : {
+      inset: "0",
+      width: "100%",
+      height: "100%",
+      objectFit: draft.photoFit === "preencher" ? "cover" as const : "contain" as const,
+      objectPosition: `${draft.photoPositionX}% ${draft.photoPositionY}%`,
+      transform: `scale(${draft.photoZoom / 100})`,
+      transformOrigin: `${draft.photoPositionX}% ${draft.photoPositionY}%`,
+    };
   const panelStyle = {
     height: `${(layout.panelHeight / layout.height) * 100}%`,
     bottom: `${(layout.panelBottom / layout.height) * 100}%`,
@@ -783,9 +945,61 @@ function StudioPreview({ idea, draft, product, store, onOpenPhoto }: {
               subtitle: product?.name || undefined,
             }}
             onOpen={onOpenPhoto}
-          />
+          >
+            {/* Fundo desfocado da própria foto, como Instagram/WhatsApp. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img className="studio-preview-blurred" src={photoUrl} alt="" aria-hidden="true" />
+            <span
+              className={`studio-preview-frame ${geometry?.wholePhotoVisible ? "is-whole" : ""}`}
+              style={frameStyle}
+              aria-hidden="true"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img className="studio-preview-frame-blurred" src={photoUrl} alt="" aria-hidden="true" />
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                className="studio-preview-main-photo"
+                src={photoUrl}
+                alt={product?.name || draft.title}
+                style={mainPhotoStyle}
+                ref={(image) => {
+                  // Foto em cache pode terminar antes da hidratação; sem
+                  // isto o onLoad não dispara e a prévia cai no fallback.
+                  if (
+                    image?.complete
+                    && image.naturalWidth
+                    && image.naturalHeight
+                    && (photoSize?.src !== photoUrl
+                      || photoSize.width !== image.naturalWidth
+                      || photoSize.height !== image.naturalHeight)
+                  ) {
+                    setPhotoSize({
+                      src: photoUrl,
+                      width: image.naturalWidth,
+                      height: image.naturalHeight,
+                    });
+                  }
+                }}
+                onLoad={(event) => {
+                  const image = event.currentTarget;
+                  if (image.naturalWidth && image.naturalHeight) {
+                    setPhotoSize({
+                      src: photoUrl,
+                      width: image.naturalWidth,
+                      height: image.naturalHeight,
+                    });
+                  }
+                }}
+              />
+            </span>
+            <span
+              className={`studio-preview-frame-outline ${geometry?.wholePhotoVisible ? "is-whole" : ""}`}
+              style={frameStyle}
+              aria-hidden="true"
+            />
+          </ZoomablePhoto>
         ) : (
-          <div className="studio-preview-placeholder">
+          <div className="studio-preview-placeholder" style={frameStyle}>
             <span>{store.name}</span>
             <small>Adicione uma foto ao produto para a arte ficar completa</small>
           </div>
@@ -869,6 +1083,10 @@ function IdeaForm({ data, run, request, onDone }: {
     template: "classico-verde",
     headline: "",
     cta: DEFAULT_CONTENT_CTA,
+    photoFit: DEFAULT_CONTENT_PHOTO_FIT,
+    photoZoom: DEFAULT_CONTENT_PHOTO_ZOOM,
+    photoPositionX: DEFAULT_CONTENT_PHOTO_POSITION,
+    photoPositionY: DEFAULT_CONTENT_PHOTO_POSITION,
   });
 
   function product() {
