@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { isBootstrapAdmin } from "@/lib/bootstrap";
 import { dateTimeLocalInSaoPaulo, formatBRL, formatDateTimeBR, parseDateTimeInput, slugify } from "@/lib/format";
 import {
@@ -11,6 +11,7 @@ import {
   databasePreparationSkipReason,
   shouldPrepareDatabase,
 } from "../scripts/vercel-build.mjs";
+import { runMigrations, splitSqlStatements } from "../scripts/_db.mjs";
 import { customerOrderMessage, paymentMessage, statusMessage, whatsappUrl } from "@/lib/messages";
 import { buildStandardCaption, captionForCopy, standardizeIdeaCaption } from "@/lib/captions";
 import { seedCatalog } from "@/lib/seed";
@@ -486,6 +487,18 @@ describe("estúdio de conteúdo Story/Post/WhatsApp", () => {
     expect(sql).toContain("DEFAULT 'classico-verde'");
     expect(sql).toContain("content_ideas_format_check");
     expect(sql).toContain("scheduled_time");
+    // Sem DO/dollar-quoting: o build de produção quebrou com
+    // "unterminated dollar-quoted string" ao dividir a migration.
+    expect(sql).not.toContain("$$");
+    expect(sql).not.toMatch(/^\s*DO\b/m);
+    for (const constraint of [
+      "content_ideas_format_check",
+      "content_ideas_template_check",
+      "content_ideas_scheduled_time_check",
+    ]) {
+      expect(sql).toContain(`DROP CONSTRAINT IF EXISTS ${constraint}`);
+      expect(sql).toContain(`ADD CONSTRAINT ${constraint}`);
+    }
   });
 
   it("texto da arte é curto, sem repetir preço/WhatsApp da legenda", () => {
@@ -534,5 +547,99 @@ describe("estúdio de conteúdo Story/Post/WhatsApp", () => {
     expect(art).toContain("canvas.width = W");
     expect(art).toContain("drawCover");
     expect(art).toContain("image/png");
+  });
+});
+
+describe("splitter de migrations (Neon)", () => {
+  it("mantém bloco DO $$ inteiro mesmo com ; internos", () => {
+    const statements = splitSqlStatements(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'x') THEN
+          ALTER TABLE t ADD CONSTRAINT x CHECK (a IN ('um;dois'));
+        END IF;
+        UPDATE t SET a = 'fim;';
+      END $$;
+      SELECT 1;
+    `);
+    expect(statements).toHaveLength(2);
+    expect(statements[0]).toContain("DO $$");
+    expect(statements[0]).toContain("END $$");
+    expect(statements[0]).toContain("UPDATE t SET a = 'fim;'");
+    expect(statements[1]).toBe("SELECT 1");
+  });
+
+  it("respeita $tag$...$tag$, strings, comentários e parâmetros $1", () => {
+    const statements = splitSqlStatements(`
+      -- comentário com ; e 'aspas
+      CREATE FUNCTION f() RETURNS void AS $func$
+      BEGIN
+        RAISE NOTICE 'a;$$b';
+      END;
+      $func$ LANGUAGE plpgsql;
+      /* bloco ; com ' e $$ */
+      UPDATE t SET nome = 'd''água; fim', obs = E'linha\\';outra' WHERE id = $1;
+      SELECT "col;una" FROM t WHERE id = $2;
+    `);
+    expect(statements).toHaveLength(3);
+    expect(statements[0]).toContain("$func$");
+    expect(statements[0]).toContain("LANGUAGE plpgsql");
+    expect(statements[1]).toContain("'d''água; fim'");
+    expect(statements[1]).toContain("$1");
+    expect(statements[2]).toContain('"col;una"');
+  });
+
+  it("rejeita dollar-quoting e string não terminados", () => {
+    expect(() => splitSqlStatements("DO $$ BEGIN SELECT 1;")).toThrow(/não terminado/);
+    expect(() => splitSqlStatements("SELECT 'sem fim;")).toThrow(/não terminada/);
+  });
+
+  it("migration 0004 gera comandos completos, sem fragmentos de DO $$", () => {
+    const sql = readFileSync(
+      new URL("../db/migrations/0004_content_studio.sql", import.meta.url),
+      "utf8",
+    );
+    const statements = splitSqlStatements(sql);
+    expect(statements.length).toBeGreaterThan(10);
+    for (const statement of statements) {
+      expect(statement).not.toContain("$$");
+      expect(statement).not.toMatch(/^END\b/);
+    }
+    const adds = statements.filter((s) => s.includes("ADD CONSTRAINT"));
+    expect(adds).toHaveLength(3);
+    for (const add of adds) {
+      expect(add).toMatch(/CHECK \([\s\S]*\)$/);
+    }
+    const drops = statements.filter((s) => s.includes("DROP CONSTRAINT IF EXISTS"));
+    expect(drops).toHaveLength(3);
+    expect(statements.some((s) => s.includes("CREATE INDEX IF NOT EXISTS"))).toBe(true);
+  });
+
+  it("runMigrations envia cada comando completo ao sql (fake)", async () => {
+    const captured: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await runMigrations({
+        query: async (statement: string) => {
+          captured.push(statement);
+        },
+      });
+    } finally {
+      log.mockRestore();
+    }
+    expect(captured.length).toBeGreaterThan(20);
+    // Nenhum fragmento quebrado de dollar-quoting chega ao banco.
+    for (const statement of captured) {
+      expect(statement).not.toContain("$$");
+    }
+    const studio = captured.filter((s) => s.includes("content_ideas"));
+    expect(studio.some((s) => s.includes("ADD COLUMN IF NOT EXISTS format"))).toBe(true);
+    expect(
+      studio.filter((s) => s.includes("DROP CONSTRAINT IF EXISTS")),
+    ).toHaveLength(3);
+    expect(studio.filter((s) => s.includes("ADD CONSTRAINT"))).toHaveLength(3);
+    expect(
+      studio.some((s) => s.includes("content_ideas_store_format_status_idx")),
+    ).toBe(true);
   });
 });
