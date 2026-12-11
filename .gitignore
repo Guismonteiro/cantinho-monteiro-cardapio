@@ -1,0 +1,14 @@
+node_modules/
+.next/
+out/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+next-env.d.ts
+coverage/
+data/import/
+data/export/
+cantinho-pedidos-*.json
+*.local.json
+.DS_Store
