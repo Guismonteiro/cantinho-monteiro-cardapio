@@ -76,6 +76,14 @@ export interface Member {
   createdAt: string;
 }
 
+export type ContentFormat =
+  | "story-instagram"
+  | "post-instagram"
+  | "status-whatsapp"
+  | "mensagem-whatsapp";
+export type ContentTemplate = "classico-verde" | "claro-premium" | "destaque-terracota";
+export type ContentStatus = "ideia" | "agendado" | "postado";
+
 export interface ContentIdea {
   id: string;
   productId: string | null;
@@ -84,8 +92,13 @@ export interface ContentIdea {
   title: string;
   caption: string;
   hashtags: string;
-  status: "ideia" | "agendado" | "postado";
+  status: ContentStatus;
   scheduledFor: string | null;
+  scheduledTime: string;
+  format: ContentFormat;
+  template: ContentTemplate;
+  headline: string;
+  cta: string;
   createdAt: string;
 }
 

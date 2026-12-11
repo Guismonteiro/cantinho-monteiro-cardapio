@@ -11,6 +11,12 @@ import {
 import { addDays, dateInSaoPaulo, parseDateTimeInput, slugify, todayInSaoPaulo } from "./format";
 import { normalizePhone } from "./validation";
 import { buildStandardCaption } from "./captions";
+import {
+  DEFAULT_CONTENT_CTA,
+  WEEK_CONTENT_PLAN,
+  contentFormat,
+  contentTemplate,
+} from "./content-studio";
 import type {
   Catalog, Category, ContentIdea, Member, Order, Product, Role, Store,
 } from "./types";
@@ -85,6 +91,12 @@ function mapIdea(row: Row): ContentIdea {
     photoUrl: nullableText(row.photo_url), title: text(row.title), caption: text(row.caption),
     hashtags: text(row.hashtags), status: text(row.status) as ContentIdea["status"],
     scheduledFor: row.scheduled_for ? dateText(row.scheduled_for) : null,
+    scheduledTime: text(row.scheduled_time).slice(0, 5),
+    // Registros antigos (antes da migration 0004) caem nos defaults.
+    format: contentFormat(text(row.format) || undefined).id,
+    template: contentTemplate(text(row.template) || undefined).id,
+    headline: text(row.headline),
+    cta: text(row.cta) || DEFAULT_CONTENT_CTA,
     createdAt: dateTimeText(row.created_at),
   };
 }
@@ -306,7 +318,7 @@ export async function getAdminData(context: AuthorizedContext) {
       SELECT i.*, p.name AS product_name, p.photo_url
       FROM content_ideas i LEFT JOIN products p ON p.id = i.product_id
       WHERE i.store_id = ${storeId} AND i.deleted_at IS NULL
-      ORDER BY COALESCE(i.scheduled_for, i.created_at::date), i.created_at DESC LIMIT 200` as Promise<Row[]>,
+      ORDER BY COALESCE(i.scheduled_for, i.created_at::date), NULLIF(i.scheduled_time, ''), i.created_at DESC LIMIT 200` as Promise<Row[]>,
     listOrders(storeId),
   ]);
 
@@ -656,21 +668,34 @@ export async function deleteMember(context: AuthorizedContext, memberId: string)
 export async function saveIdea(context: AuthorizedContext, input: {
   productId?: string | null; title: string; caption: string; hashtags: string;
   status: ContentIdea["status"]; scheduledFor?: string | null;
+  scheduledTime?: string; format?: ContentIdea["format"];
+  template?: ContentIdea["template"]; headline?: string; cta?: string;
 }, ideaId?: string) {
+  const format = contentFormat(input.format).id;
+  const template = contentTemplate(input.template).id;
+  const headline = (input.headline || "").trim();
+  const cta = (input.cta || "").trim() || DEFAULT_CONTENT_CTA;
+  const scheduledTime = input.scheduledTime || "";
   const sql = getSql();
   let id = ideaId;
   if (ideaId) {
     const rows = await sql`
       UPDATE content_ideas SET product_id = ${input.productId || null}, title = ${input.title},
         caption = ${input.caption}, hashtags = ${input.hashtags}, status = ${input.status},
-        scheduled_for = ${input.scheduledFor || null}, updated_at = now()
+        scheduled_for = ${input.scheduledFor || null}, scheduled_time = ${scheduledTime},
+        format = ${format}, template = ${template}, headline = ${headline}, cta = ${cta},
+        updated_at = now()
       WHERE id = ${ideaId} AND store_id = ${context.store.id} AND deleted_at IS NULL RETURNING id` as Row[];
     if (!rows[0]) throw new AppError("Ideia não encontrada.", 404, "idea_not_found");
   } else {
     const rows = await sql`
-      INSERT INTO content_ideas (store_id, product_id, title, caption, hashtags, status, scheduled_for)
+      INSERT INTO content_ideas (
+        store_id, product_id, title, caption, hashtags, status, scheduled_for,
+        scheduled_time, format, template, headline, cta
+      )
       VALUES (${context.store.id}, ${input.productId || null}, ${input.title}, ${input.caption},
-              ${input.hashtags}, ${input.status}, ${input.scheduledFor || null})
+              ${input.hashtags}, ${input.status}, ${input.scheduledFor || null},
+              ${scheduledTime}, ${format}, ${template}, ${headline}, ${cta})
       RETURNING id` as Row[];
     id = text(rows[0].id);
   }
@@ -715,10 +740,16 @@ export async function generateWeekIdeas(context: AuthorizedContext) {
       title,
       theme: themes[index],
     });
+    const plan = WEEK_CONTENT_PLAN[index % WEEK_CONTENT_PLAN.length];
     await sql`
-      INSERT INTO content_ideas (store_id, product_id, title, caption, hashtags, status, scheduled_for)
+      INSERT INTO content_ideas (
+        store_id, product_id, title, caption, hashtags, status, scheduled_for,
+        scheduled_time, format, template, headline, cta
+      )
       VALUES (${context.store.id}, ${product.id}, ${title}, ${standard.caption},
-              ${standard.hashtags}, 'agendado', ${scheduledFor})`;
+              ${standard.hashtags}, 'agendado', ${scheduledFor},
+              ${plan.scheduledTime}, ${plan.format}, ${plan.template},
+              ${text(product.name)}, ${DEFAULT_CONTENT_CTA})`;
     created += 1;
   }
   await audit(context, "content.generate_week", "content_idea", null, { created });

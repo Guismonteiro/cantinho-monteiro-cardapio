@@ -1,0 +1,932 @@
+"use client";
+
+import { FormEvent, useMemo, useState } from "react";
+import { buildStandardCaption, captionForCopy } from "@/lib/captions";
+import { contentArtFileName, contentArtText, renderContentArt } from "@/lib/content-art";
+import {
+  CONTENT_FORMATS,
+  CONTENT_TEMPLATES,
+  DEFAULT_CONTENT_CTA,
+  contentFormat,
+  contentTemplate,
+} from "@/lib/content-studio";
+import { formatDateBR } from "@/lib/format";
+import type {
+  ContentFormat,
+  ContentIdea,
+  ContentStatus,
+  ContentTemplate,
+  Product,
+  Store,
+} from "@/lib/types";
+import { RichTextPreview, ZoomablePhoto, type LightboxPhoto } from "@/components/PhotoLightbox";
+
+export interface ContentStudioData {
+  store: Store;
+  products: Product[];
+  ideas: ContentIdea[];
+  today: string;
+}
+
+type Request = (url: string, init?: RequestInit) => Promise<unknown>;
+type Run = (action: () => Promise<void>, success: string) => Promise<void>;
+
+interface IdeaDraft {
+  productId: string | null;
+  title: string;
+  caption: string;
+  hashtags: string;
+  status: ContentStatus;
+  scheduledFor: string | null;
+  scheduledTime: string;
+  format: ContentFormat;
+  template: ContentTemplate;
+  headline: string;
+  cta: string;
+}
+
+const statusLabels: Record<ContentStatus, string> = {
+  ideia: "Ideia",
+  agendado: "Agendado",
+  postado: "Publicado",
+};
+
+function draftFromIdea(idea: ContentIdea): IdeaDraft {
+  return {
+    productId: idea.productId,
+    title: idea.title,
+    caption: idea.caption,
+    hashtags: idea.hashtags,
+    status: idea.status,
+    scheduledFor: idea.scheduledFor,
+    scheduledTime: idea.scheduledTime || "",
+    format: idea.format || "post-instagram",
+    template: idea.template || "classico-verde",
+    headline: idea.headline || "",
+    cta: idea.cta || DEFAULT_CONTENT_CTA,
+  };
+}
+
+function isDirty(idea: ContentIdea, draft: IdeaDraft): boolean {
+  return JSON.stringify(draft) !== JSON.stringify(draftFromIdea(idea));
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch {
+      ok = false;
+    }
+    textarea.remove();
+    return ok;
+  }
+}
+
+function downloadBlob(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = fileName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+export function ContentTab({ data, run, request, onOpenPhoto }: {
+  data: ContentStudioData;
+  run: Run;
+  request: Request;
+  onOpenPhoto: (photo: LightboxPhoto) => void;
+}) {
+  const [showForm, setShowForm] = useState(false);
+  const [formatFilter, setFormatFilter] = useState<"todos" | ContentFormat>("todos");
+  const [statusFilter, setStatusFilter] = useState<"todos" | ContentStatus>("todos");
+  const [drafts, setDrafts] = useState<Record<string, IdeaDraft>>({});
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<Record<string, string>>({});
+  const [sharedPromptId, setSharedPromptId] = useState<string | null>(null);
+
+  const filtered = useMemo(() => data.ideas.filter((idea) => {
+    const effective = drafts[idea.id] || draftFromIdea(idea);
+    return (formatFilter === "todos" || effective.format === formatFilter)
+      && (statusFilter === "todos" || effective.status === statusFilter);
+  }), [data.ideas, drafts, formatFilter, statusFilter]);
+
+  function linkedProduct(idea: ContentIdea, draft: IdeaDraft) {
+    return data.products.find((product) => product.id === draft.productId)
+      || data.products.find((product) => product.id === idea.productId)
+      || null;
+  }
+
+  function updateDraft(idea: ContentIdea, patch: Partial<IdeaDraft>) {
+    setDrafts((current) => ({
+      ...current,
+      [idea.id]: { ...(current[idea.id] || draftFromIdea(idea)), ...patch },
+    }));
+  }
+
+  async function persist(idea: ContentIdea, draft: IdeaDraft, success: string) {
+    await run(async () => {
+      await request(`/api/admin/ideas/${idea.id}`, {
+        method: "PATCH",
+        body: JSON.stringify(draft),
+      });
+      setDrafts((current) => {
+        const next = { ...current };
+        delete next[idea.id];
+        return next;
+      });
+    }, success);
+  }
+
+  function artInput(idea: ContentIdea, draft: IdeaDraft) {
+    const product = linkedProduct(idea, draft);
+    return {
+      idea: {
+        ...idea,
+        title: draft.title,
+        caption: draft.caption,
+        format: draft.format,
+        template: draft.template,
+        headline: draft.headline,
+        cta: draft.cta,
+        photoUrl: product?.photoUrl || idea.photoUrl,
+      },
+      product,
+      store: data.store,
+    };
+  }
+
+  function say(idea: ContentIdea, message: string) {
+    setFeedback((current) => ({ ...current, [idea.id]: message }));
+  }
+
+  async function shareArt(idea: ContentIdea, draft: IdeaDraft) {
+    const input = artInput(idea, draft);
+    const text = captionForCopy(draft.caption, draft.hashtags);
+    setBusy(`${idea.id}:share`);
+    say(idea, "");
+    try {
+      const blob = await renderContentArt(input);
+      const file = new File([blob], contentArtFileName(input), { type: "image/png" });
+      if (navigator.share && navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ title: draft.title, text, files: [file] });
+        say(idea, "Arte enviada para o compartilhamento. Escolha Instagram ou WhatsApp e publique por lá.");
+        setSharedPromptId(idea.id);
+        return;
+      }
+      downloadBlob(blob, file.name);
+      const copied = await copyText(text);
+      say(idea, copied
+        ? "Este navegador não compartilha arquivo direto: baixei a arte e copiei a legenda. É só anexar a imagem no Instagram ou WhatsApp e colar a legenda."
+        : "Este navegador não compartilha arquivo direto: baixei a arte. Copie a legenda pelo botão abaixo e anexe a imagem onde for publicar.");
+      setSharedPromptId(idea.id);
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") {
+        say(idea, "Compartilhamento cancelado. A arte continua pronta aqui.");
+      } else {
+        say(idea, error instanceof Error ? error.message : "Não foi possível gerar a arte.");
+      }
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function downloadArt(idea: ContentIdea, draft: IdeaDraft) {
+    const input = artInput(idea, draft);
+    setBusy(`${idea.id}:download`);
+    try {
+      const blob = await renderContentArt(input);
+      downloadBlob(blob, contentArtFileName(input));
+      const format = contentFormat(draft.format);
+      say(idea, `Imagem baixada em ${format.width}×${format.height}. Anexe no ${format.channel} para publicar.`);
+      setSharedPromptId(idea.id);
+    } catch (error) {
+      say(idea, error instanceof Error ? error.message : "Não foi possível baixar a arte.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function copyCaption(idea: ContentIdea, draft: IdeaDraft) {
+    const copied = await copyText(captionForCopy(draft.caption, draft.hashtags));
+    say(idea, copied ? "Legenda padronizada copiada." : "Não consegui copiar automaticamente. Abra a legenda abaixo e copie manualmente.");
+  }
+
+  async function copyPhotoAndCaption(idea: ContentIdea, draft: IdeaDraft) {
+    const product = linkedProduct(idea, draft);
+    const photoUrl = product?.photoUrl || idea.photoUrl;
+    const text = captionForCopy(draft.caption, draft.hashtags);
+    setBusy(`${idea.id}:copy-photo`);
+    try {
+      if (photoUrl && navigator.share) {
+        const response = await fetch(photoUrl);
+        if (!response.ok) throw new Error("photo");
+        const blob = await response.blob();
+        const file = new File([blob], "cantinho-monteiro-foto.jpg", { type: blob.type || "image/jpeg" });
+        if (navigator.canShare?.({ files: [file] })) {
+          await navigator.share({ title: draft.title, text, files: [file] });
+          say(idea, "Foto original e legenda enviadas para compartilhamento.");
+          return;
+        }
+      }
+      const copied = await copyText(text);
+      say(idea, copied
+        ? "Legenda copiada. Para levar a foto junto, use Compartilhar arte ou Baixar imagem."
+        : "Não consegui copiar automaticamente neste navegador.");
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") {
+        say(idea, "Compartilhamento cancelado.");
+      } else {
+        const copied = await copyText(text);
+        say(idea, copied ? "Legenda copiada. A foto pode ir pelo Compartilhar arte." : "Não consegui copiar neste navegador.");
+      }
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function openWhatsApp(idea: ContentIdea, draft: IdeaDraft) {
+    const text = captionForCopy(draft.caption, draft.hashtags);
+    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, "_blank", "noreferrer");
+    say(idea, "WhatsApp aberto com a legenda pronta. A arte precisa ser anexada pelo Compartilhar arte ou Baixar imagem, porque o link não anexa imagem sozinho.");
+  }
+
+  function standardize(idea: ContentIdea, draft: IdeaDraft) {
+    const standard = buildStandardCaption({
+      store: data.store,
+      product: linkedProduct(idea, draft),
+      title: draft.title,
+      caption: draft.caption,
+      hashtags: draft.hashtags,
+    });
+    updateDraft(idea, { caption: standard.caption, hashtags: standard.hashtags });
+    say(idea, "Legenda padronizada na prévia. Toque em Salvar alterações para guardar.");
+  }
+
+  const counts = {
+    total: data.ideas.length,
+    agendado: data.ideas.filter((idea) => idea.status === "agendado").length,
+    postado: data.ideas.filter((idea) => idea.status === "postado").length,
+  };
+
+  return (
+    <section className="content-studio">
+      <div className="studio-hero">
+        <div>
+          <span className="studio-eyebrow">Estúdio de conteúdo</span>
+          <h2 className="section-title">Story, post e WhatsApp prontos</h2>
+          <p>Crie, escolha o formato e compartilhe a arte pronta para publicar.</p>
+          <div className="studio-stats" aria-label="Resumo de conteúdos">
+            <span>{counts.total} conteúdos</span>
+            <span>{counts.agendado} agendados</span>
+            <span>{counts.postado} publicados</span>
+          </div>
+        </div>
+        <div className="studio-hero-actions">
+          <button className="btn-secondary" type="button" onClick={() => void run(async () => {
+            await request("/api/admin/ideas/generate-week", { method: "POST", body: "{}" });
+          }, "Semana gerada com Story, Post, Status e Mensagem.")}>
+            Gerar semana
+          </button>
+          <button className="btn" type="button" onClick={() => setShowForm(!showForm)}>
+            {showForm ? "Fechar" : "Novo conteúdo"}
+          </button>
+        </div>
+      </div>
+
+      {showForm && (
+        <IdeaForm
+          data={data}
+          run={run}
+          request={request}
+          onDone={() => setShowForm(false)}
+        />
+      )}
+
+      <div className="studio-filters" aria-label="Filtrar conteúdos">
+        <div className="filter-row">
+          <button type="button" className={formatFilter === "todos" ? "filter-chip active" : "filter-chip"}
+            onClick={() => setFormatFilter("todos")}>Todos os formatos</button>
+          {CONTENT_FORMATS.map((format) => (
+            <button key={format.id} type="button"
+              className={formatFilter === format.id ? "filter-chip active" : "filter-chip"}
+              onClick={() => setFormatFilter(format.id)}>
+              {format.label}
+            </button>
+          ))}
+        </div>
+        <div className="filter-row">
+          {(["todos", "ideia", "agendado", "postado"] as const).map((status) => (
+            <button key={status} type="button"
+              className={statusFilter === status ? "filter-chip active" : "filter-chip"}
+              onClick={() => setStatusFilter(status)}>
+              {status === "todos" ? "Todos os status" : statusLabels[status]}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="card-list">
+        {!data.ideas.length && (
+          <div className="panel studio-empty">
+            Nenhum conteúdo ainda. Toque em <strong>Gerar semana</strong> para criar Story, Post, Status e Mensagem a partir do cardápio.
+          </div>
+        )}
+        {data.ideas.length > 0 && !filtered.length && (
+          <div className="panel studio-empty">Nenhum conteúdo neste filtro.</div>
+        )}
+
+        {filtered.map((idea) => {
+          const draft = drafts[idea.id] || draftFromIdea(idea);
+          const dirty = isDirty(idea, draft);
+          const product = linkedProduct(idea, draft);
+          const format = contentFormat(draft.format);
+          const expanded = expandedId === idea.id;
+          const isBusy = busy?.startsWith(`${idea.id}:`);
+
+          return (
+            <article className="idea-card studio-card" key={idea.id}>
+              <div className="card-head studio-card-head">
+                <div>
+                  <h3>{draft.title}</h3>
+                  <p className="muted">
+                    {draft.scheduledFor ? formatDateBR(draft.scheduledFor) : "Sem data"}
+                    {draft.scheduledTime ? ` às ${draft.scheduledTime}` : ""}
+                    {" · "}{idea.productName || product?.name || "Sem produto vinculado"}
+                  </p>
+                </div>
+                <div className="studio-badges">
+                  <span className="badge">{format.label}</span>
+                  <span className={`badge ${draft.status === "postado" ? "" : "warn"}`}>{statusLabels[draft.status]}</span>
+                </div>
+              </div>
+
+              <StudioPreview
+                idea={idea}
+                draft={draft}
+                product={product}
+                store={data.store}
+                onOpenPhoto={onOpenPhoto}
+              />
+              <p className="studio-preview-caption">
+                Prévia {format.label} · {format.width}×{format.height} ({format.ratioLabel})
+                {format.height / format.width > 1.5 ? " · áreas seguras marcadas" : ""}
+              </p>
+
+              <div className="studio-step">
+                <span className="studio-step-label">1 · Formato</span>
+                <div className="format-selector" role="radiogroup" aria-label="Formato de publicação">
+                  {CONTENT_FORMATS.map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={draft.format === option.id}
+                      className={draft.format === option.id ? "format-option active" : "format-option"}
+                      onClick={() => updateDraft(idea, { format: option.id })}
+                    >
+                      <span
+                        className="format-shape"
+                        style={{ aspectRatio: `${option.width} / ${option.height}` }}
+                        aria-hidden="true"
+                      />
+                      <strong>{option.shortLabel}</strong>
+                      <small>{option.channel} · {option.ratioLabel}</small>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="studio-step">
+                <span className="studio-step-label">2 · Estilo</span>
+                <div className="template-selector" role="radiogroup" aria-label="Template visual">
+                  {CONTENT_TEMPLATES.map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={draft.template === option.id}
+                      className={draft.template === option.id ? "template-option active" : "template-option"}
+                      onClick={() => updateDraft(idea, { template: option.id })}
+                    >
+                      <span
+                        className="template-swatch"
+                        style={{ background: `linear-gradient(135deg, ${option.panelAlt}, ${option.panel})` }}
+                        aria-hidden="true"
+                      >
+                        <i style={{ background: option.accent }} />
+                      </span>
+                      <strong>{option.label}</strong>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {dirty && (
+                <div className="studio-savebar">
+                  <span>Alterações na prévia</span>
+                  <button className="btn-ghost" type="button" onClick={() => setDrafts((current) => {
+                    const next = { ...current };
+                    delete next[idea.id];
+                    return next;
+                  })}>Descartar</button>
+                  <button className="btn" type="button"
+                    onClick={() => void persist(idea, draft, "Conteúdo atualizado.")}>
+                    Salvar alterações
+                  </button>
+                </div>
+              )}
+
+              <div className="studio-step">
+                <span className="studio-step-label">3 · Compartilhar</span>
+                <button
+                  className="btn studio-share-main"
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void shareArt(idea, draft)}
+                >
+                  {busy === `${idea.id}:share` ? "Gerando arte..." : "Compartilhar arte"}
+                </button>
+                <div className="studio-actions">
+                  <button className="btn-secondary" type="button" disabled={isBusy}
+                    onClick={() => void downloadArt(idea, draft)}>
+                    {busy === `${idea.id}:download` ? "Gerando..." : "Baixar imagem"}
+                  </button>
+                  <button className="btn-secondary" type="button"
+                    onClick={() => void copyCaption(idea, draft)}>
+                    Copiar legenda
+                  </button>
+                  <button className="btn-secondary" type="button" disabled={isBusy}
+                    onClick={() => void copyPhotoAndCaption(idea, draft)}>
+                    Copiar foto + legenda
+                  </button>
+                  <button className="btn-secondary" type="button"
+                    onClick={() => openWhatsApp(idea, draft)}>
+                    Abrir WhatsApp
+                  </button>
+                </div>
+                <p className="studio-note">
+                  Compartilhar arte abre Instagram/WhatsApp para você escolher onde publicar.
+                  No WhatsApp, a arte vai anexada pelo compartilhar ou baixar; o link sozinho não anexa imagem.
+                </p>
+                {feedback[idea.id] && <p className="studio-feedback" role="status">{feedback[idea.id]}</p>}
+
+                {sharedPromptId === idea.id && draft.status !== "postado" && (
+                  <div className="studio-published-prompt">
+                    <strong>Já publicou?</strong>
+                    <button className="btn" type="button" onClick={() => {
+                      setSharedPromptId(null);
+                      void persist(idea, { ...draft, status: "postado" }, "Marcado como publicado.");
+                    }}>Marcar como publicado</button>
+                    <button className="btn-secondary" type="button" onClick={() => {
+                      setSharedPromptId(null);
+                      void persist(idea, {
+                        ...draft,
+                        status: "agendado",
+                        scheduledFor: draft.scheduledFor || data.today,
+                      }, "Marcado como agendado.");
+                    }}>Agendar</button>
+                    <button className="btn-ghost" type="button" onClick={() => setSharedPromptId(null)}>
+                      Agora não
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <button
+                className="btn-secondary studio-edit-toggle"
+                type="button"
+                aria-expanded={expanded}
+                onClick={() => setExpandedId(expanded ? null : idea.id)}
+              >
+                {expanded ? "Fechar edição" : "Editar textos e agendamento"}
+              </button>
+
+              {expanded && (
+                <div className="inline-editor studio-editor">
+                  <div className="field">
+                    <label htmlFor={`headline-${idea.id}`}>Chamada da arte</label>
+                    <input
+                      id={`headline-${idea.id}`}
+                      value={draft.headline}
+                      maxLength={120}
+                      placeholder={product?.name || "Ex.: Bolo de cenoura fresquinho"}
+                      onChange={(event) => updateDraft(idea, { headline: event.target.value })}
+                    />
+                    <span className="char-count">{draft.headline.length}/120</span>
+                  </div>
+                  <div className="field">
+                    <label htmlFor={`title-${idea.id}`}>Título do conteúdo</label>
+                    <input
+                      id={`title-${idea.id}`}
+                      value={draft.title}
+                      maxLength={180}
+                      onChange={(event) => updateDraft(idea, { title: event.target.value })}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor={`caption-${idea.id}`}>Descrição / legenda</label>
+                    <textarea
+                      id={`caption-${idea.id}`}
+                      value={draft.caption}
+                      maxLength={3000}
+                      onChange={(event) => updateDraft(idea, { caption: event.target.value })}
+                      placeholder="Escreva a legenda ou toque em Padronizar legenda."
+                    />
+                    <span className="char-count">{draft.caption.length}/3000</span>
+                  </div>
+                  <div className="field">
+                    <label htmlFor={`hashtags-${idea.id}`}>Hashtags</label>
+                    <textarea
+                      id={`hashtags-${idea.id}`}
+                      value={draft.hashtags}
+                      maxLength={1000}
+                      rows={2}
+                      onChange={(event) => updateDraft(idea, { hashtags: event.target.value })}
+                    />
+                    <span className="char-count">{draft.hashtags.length}/1000</span>
+                  </div>
+                  <div className="field">
+                    <label htmlFor={`cta-${idea.id}`}>Botão da arte (CTA)</label>
+                    <input
+                      id={`cta-${idea.id}`}
+                      value={draft.cta}
+                      maxLength={80}
+                      onChange={(event) => updateDraft(idea, { cta: event.target.value })}
+                    />
+                  </div>
+                  <div className="studio-editor-grid">
+                    <div className="field">
+                      <label htmlFor={`status-${idea.id}`}>Status</label>
+                      <select
+                        id={`status-${idea.id}`}
+                        value={draft.status}
+                        onChange={(event) => updateDraft(idea, { status: event.target.value as ContentStatus })}
+                      >
+                        <option value="ideia">Ideia</option>
+                        <option value="agendado">Agendado</option>
+                        <option value="postado">Publicado</option>
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor={`date-${idea.id}`}>Data</label>
+                      <input
+                        id={`date-${idea.id}`}
+                        type="date"
+                        value={draft.scheduledFor || ""}
+                        onChange={(event) => updateDraft(idea, { scheduledFor: event.target.value || null })}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor={`time-${idea.id}`}>Horário</label>
+                      <input
+                        id={`time-${idea.id}`}
+                        type="time"
+                        value={draft.scheduledTime}
+                        onChange={(event) => updateDraft(idea, { scheduledTime: event.target.value })}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor={`product-${idea.id}`}>Produto vinculado</label>
+                      <select
+                        id={`product-${idea.id}`}
+                        value={draft.productId || ""}
+                        onChange={(event) => updateDraft(idea, { productId: event.target.value || null })}
+                      >
+                        <option value="">Nenhum</option>
+                        {data.products.map((item) => (
+                          <option key={item.id} value={item.id}>{item.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="description-label"><span>Legenda pronta</span></div>
+                    <RichTextPreview text={captionForCopy(draft.caption, draft.hashtags)} />
+                  </div>
+
+                  <div className="editor-actions">
+                    <button className="btn-secondary wide" type="button"
+                      onClick={() => standardize(idea, draft)}>
+                      Padronizar legenda
+                    </button>
+                    <button className="btn-secondary" type="button"
+                      onClick={() => setExpandedId(null)}>
+                      Fechar
+                    </button>
+                    <button className="btn" type="button" disabled={!dirty}
+                      onClick={() => void persist(idea, draft, "Conteúdo atualizado.")}>
+                      Salvar alterações
+                    </button>
+                  </div>
+                  <button className="btn-danger studio-delete" type="button" onClick={() => {
+                    if (confirm("Excluir este conteúdo?")) {
+                      void run(async () => {
+                        await request(`/api/admin/ideas/${idea.id}`, { method: "DELETE" });
+                      }, "Conteúdo excluído.");
+                    }
+                  }}>
+                    Excluir conteúdo
+                  </button>
+                </div>
+              )}
+
+              {!expanded && (
+                <details className="studio-caption-details">
+                  <summary>Ver legenda pronta</summary>
+                  <RichTextPreview
+                    className="caption-preview"
+                    text={captionForCopy(draft.caption, draft.hashtags)}
+                  />
+                </details>
+              )}
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function StudioPreview({ idea, draft, product, store, onOpenPhoto }: {
+  idea: ContentIdea;
+  draft: IdeaDraft;
+  product: Product | null;
+  store: Store;
+  onOpenPhoto: (photo: LightboxPhoto) => void;
+}) {
+  const format = contentFormat(draft.format);
+  const template = contentTemplate(draft.template);
+  const photoUrl = product?.photoUrl || idea.photoUrl;
+  const text = contentArtText({
+    idea: { ...idea, ...draft, photoUrl },
+    product,
+    store,
+  });
+  const tall = format.height / format.width > 1.5;
+
+  return (
+    <div
+      className={`studio-preview ${tall ? "is-tall" : ""}`}
+      style={{
+        aspectRatio: `${format.width} / ${format.height}`,
+        background: `linear-gradient(160deg, ${template.panelAlt}, ${template.panel})`,
+        color: template.text,
+      }}
+      aria-label={`Prévia ${format.label} no estilo ${template.label}`}
+    >
+      <div className="studio-preview-photo">
+        {photoUrl ? (
+          <ZoomablePhoto
+            className="studio-preview-photo-button"
+            photo={{
+              src: photoUrl,
+              alt: product?.name || draft.title,
+              title: draft.title,
+              subtitle: product?.name || undefined,
+            }}
+            onOpen={onOpenPhoto}
+          />
+        ) : (
+          <div className="studio-preview-placeholder">
+            <span>{store.name}</span>
+            <small>Adicione uma foto ao produto para a arte ficar completa</small>
+          </div>
+        )}
+        <div className="studio-preview-brand" aria-hidden="true">
+          {store.logoUrl && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={store.logoUrl} alt="" />
+          )}
+          <span>
+            <strong>{store.name}</strong>
+            <small>{store.tagline || "cozinha afetiva"}</small>
+          </span>
+        </div>
+        <span className="studio-preview-seal" aria-hidden="true">feito sob encomenda</span>
+        {tall && <span className="studio-safe-guide top" aria-hidden="true">área segura</span>}
+      </div>
+
+      <div className="studio-preview-panel">
+        <span className="studio-preview-rule" aria-hidden="true" />
+        <strong className="studio-preview-headline">{text.headline}</strong>
+        <p className="studio-preview-description" style={{ color: template.mutedText }}>
+          {text.description}
+        </p>
+        {(text.sizeLabel || text.priceLabel) && (
+          <div className="studio-preview-chips">
+            {text.sizeLabel && (
+              <span style={{ background: template.chip, color: template.chipText, borderColor: template.line }}>
+                {text.sizeLabel}
+              </span>
+            )}
+            {text.priceLabel && (
+              <span style={{ background: template.chip, color: template.chipText, borderColor: template.line }}>
+                {text.priceLabel}
+              </span>
+            )}
+          </div>
+        )}
+        <div className="studio-preview-footer">
+          <span
+            className="studio-preview-cta"
+            style={{ background: template.accent, color: template.accentText }}
+          >
+            {text.cta}
+          </span>
+          {store.whatsappDisplay && <strong className="studio-preview-phone">{store.whatsappDisplay}</strong>}
+          {store.slogan && (
+            <small className="studio-preview-slogan" style={{ color: template.mutedText }}>
+              “{store.slogan}”
+            </small>
+          )}
+        </div>
+        {tall && <span className="studio-safe-guide bottom" aria-hidden="true">área segura</span>}
+      </div>
+    </div>
+  );
+}
+
+function IdeaForm({ data, run, request, onDone }: {
+  data: ContentStudioData;
+  run: Run;
+  request: Request;
+  onDone: () => void;
+}) {
+  const [form, setForm] = useState<IdeaDraft>({
+    productId: data.products[0]?.id || null,
+    title: "",
+    caption: "",
+    hashtags: "#CantinhoMonteiro #ComidaCaseira #Encomendas #SaborCaseiro",
+    status: "ideia",
+    scheduledFor: data.today,
+    scheduledTime: "11:30",
+    format: "story-instagram",
+    template: "classico-verde",
+    headline: "",
+    cta: DEFAULT_CONTENT_CTA,
+  });
+
+  function product() {
+    return data.products.find((item) => item.id === form.productId) || null;
+  }
+
+  function standardize() {
+    const selected = product();
+    const standard = buildStandardCaption({
+      store: data.store,
+      product: selected,
+      title: form.title || selected?.name || data.store.name,
+      caption: form.caption,
+      hashtags: form.hashtags,
+    });
+    setForm((current) => ({
+      ...current,
+      title: current.title || selected?.name || current.title,
+      headline: current.headline || selected?.name || "",
+      caption: standard.caption,
+      hashtags: standard.hashtags,
+    }));
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    await run(async () => {
+      await request("/api/admin/ideas", {
+        method: "POST",
+        body: JSON.stringify({
+          ...form,
+          title: form.title.trim() || product()?.name || "Novo conteúdo",
+        }),
+      });
+      onDone();
+    }, "Conteúdo criado.");
+  }
+
+  return (
+    <form className="panel studio-form" onSubmit={submit}>
+      <h2>Novo conteúdo</h2>
+      <p className="muted">Escolha o produto, o formato e o estilo. Depois é só compartilhar a arte.</p>
+
+      <div className="studio-step">
+        <span className="studio-step-label">Formato</span>
+        <div className="format-selector" role="radiogroup" aria-label="Formato de publicação">
+          {CONTENT_FORMATS.map((option) => (
+            <button key={option.id} type="button" role="radio"
+              aria-checked={form.format === option.id}
+              className={form.format === option.id ? "format-option active" : "format-option"}
+              onClick={() => setForm({ ...form, format: option.id })}>
+              <span className="format-shape"
+                style={{ aspectRatio: `${option.width} / ${option.height}` }} aria-hidden="true" />
+              <strong>{option.shortLabel}</strong>
+              <small>{option.channel} · {option.ratioLabel}</small>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="studio-step">
+        <span className="studio-step-label">Estilo</span>
+        <div className="template-selector" role="radiogroup" aria-label="Template visual">
+          {CONTENT_TEMPLATES.map((option) => (
+            <button key={option.id} type="button" role="radio"
+              aria-checked={form.template === option.id}
+              className={form.template === option.id ? "template-option active" : "template-option"}
+              onClick={() => setForm({ ...form, template: option.id })}>
+              <span className="template-swatch"
+                style={{ background: `linear-gradient(135deg, ${option.panelAlt}, ${option.panel})` }}
+                aria-hidden="true">
+                <i style={{ background: option.accent }} />
+              </span>
+              <strong>{option.label}</strong>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="form-grid">
+        <div className="field">
+          <label htmlFor="new-idea-product">Produto vinculado</label>
+          <select id="new-idea-product" value={form.productId || ""}
+            onChange={(event) => setForm({ ...form, productId: event.target.value || null })}>
+            <option value="">Nenhum</option>
+            {data.products.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="new-idea-title">Título</label>
+          <input id="new-idea-title" value={form.title} maxLength={180}
+            placeholder={product()?.name || "Ex.: Bolo de cenoura da semana"}
+            onChange={(event) => setForm({ ...form, title: event.target.value })} />
+        </div>
+        <div className="field">
+          <label htmlFor="new-idea-headline">Chamada da arte</label>
+          <input id="new-idea-headline" value={form.headline} maxLength={120}
+            placeholder={product()?.name || "Chamada curta e bonita"}
+            onChange={(event) => setForm({ ...form, headline: event.target.value })} />
+        </div>
+        <div className="field">
+          <label htmlFor="new-idea-cta">Botão da arte (CTA)</label>
+          <input id="new-idea-cta" value={form.cta} maxLength={80}
+            onChange={(event) => setForm({ ...form, cta: event.target.value })} />
+        </div>
+        <div className="field full">
+          <label htmlFor="new-idea-caption">Descrição / legenda</label>
+          <textarea id="new-idea-caption" value={form.caption} maxLength={3000}
+            placeholder="Escreva a legenda ou toque em Padronizar legenda."
+            onChange={(event) => setForm({ ...form, caption: event.target.value })} />
+          <span className="char-count">{form.caption.length}/3000</span>
+        </div>
+        <div className="field full">
+          <label htmlFor="new-idea-hashtags">Hashtags</label>
+          <textarea id="new-idea-hashtags" value={form.hashtags} maxLength={1000} rows={2}
+            onChange={(event) => setForm({ ...form, hashtags: event.target.value })} />
+        </div>
+        <div className="field">
+          <label htmlFor="new-idea-status">Status</label>
+          <select id="new-idea-status" value={form.status}
+            onChange={(event) => setForm({ ...form, status: event.target.value as ContentStatus })}>
+            <option value="ideia">Ideia</option>
+            <option value="agendado">Agendado</option>
+            <option value="postado">Publicado</option>
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="new-idea-date">Data</label>
+          <input id="new-idea-date" type="date" value={form.scheduledFor || ""}
+            onChange={(event) => setForm({ ...form, scheduledFor: event.target.value || null })} />
+        </div>
+        <div className="field">
+          <label htmlFor="new-idea-time">Horário</label>
+          <input id="new-idea-time" type="time" value={form.scheduledTime}
+            onChange={(event) => setForm({ ...form, scheduledTime: event.target.value })} />
+        </div>
+      </div>
+
+      <div className="product-form-preview">
+        <div className="description-label"><span>Legenda pronta</span></div>
+        <RichTextPreview text={captionForCopy(form.caption, form.hashtags)} />
+      </div>
+
+      <div className="editor-actions" style={{ marginTop: "1rem" }}>
+        <button className="btn-secondary" type="button" onClick={standardize}>Padronizar legenda</button>
+        <button className="btn" type="submit">Criar conteúdo</button>
+      </div>
+    </form>
+  );
+}

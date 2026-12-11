@@ -14,7 +14,11 @@ import {
 import { customerOrderMessage, paymentMessage, statusMessage, whatsappUrl } from "@/lib/messages";
 import { buildStandardCaption, captionForCopy, standardizeIdeaCaption } from "@/lib/captions";
 import { seedCatalog } from "@/lib/seed";
-import { isValidBrazilianPhone, maskPhone, normalizePhone, orderPatchSchema, publicOrderSchema } from "@/lib/validation";
+import { ideaSchema, isValidBrazilianPhone, maskPhone, normalizePhone, orderPatchSchema, publicOrderSchema } from "@/lib/validation";
+import {
+  CONTENT_FORMATS, CONTENT_TEMPLATES, WEEK_CONTENT_PLAN, contentFormat, contentTemplate,
+} from "@/lib/content-studio";
+import { contentArtFileName, contentArtText, wrapTextLines } from "@/lib/content-art";
 import type { Order } from "@/lib/types";
 
 describe("telefone brasileiro", () => {
@@ -415,12 +419,120 @@ describe("legendas padronizadas e zoom de fotos", () => {
     expect(component).toContain("Resetar");
     expect(component).toContain('event.key === "Escape"');
     expect(component).toContain('document.body.style.overflow = "hidden"');
-    expect(admin).toContain("Ampliar foto");
+    const studio = readFileSync(new URL("../src/components/ContentStudio.tsx", import.meta.url), "utf8");
     expect(admin).toContain("Editar descrição");
-    expect(admin).toContain("Padronizar legenda");
+    expect(studio).toContain("Padronizar legenda");
+    expect(studio).toContain("ZoomablePhoto");
     expect(admin).not.toContain('>Ver foto</a>');
     expect(publicMenu).toContain("<PhotoLightbox");
     expect(css).toContain("touch-action: none");
     expect(css).toContain("env(safe-area-inset-bottom)");
+  });
+});
+
+
+describe("estúdio de conteúdo Story/Post/WhatsApp", () => {
+  const catalog = seedCatalog();
+
+  it("formatos têm dimensões de publicação corretas", () => {
+    expect(contentFormat("story-instagram")).toMatchObject({ width: 1080, height: 1920 });
+    expect(contentFormat("post-instagram")).toMatchObject({ width: 1080, height: 1350 });
+    expect(contentFormat("status-whatsapp")).toMatchObject({ width: 1080, height: 1920 });
+    expect(contentFormat("mensagem-whatsapp")).toMatchObject({ width: 1080, height: 1080 });
+    expect(CONTENT_FORMATS).toHaveLength(4);
+    expect(CONTENT_TEMPLATES.map((template) => template.id)).toEqual([
+      "classico-verde", "claro-premium", "destaque-terracota",
+    ]);
+    // Valores desconhecidos/legados caem nos defaults.
+    expect(contentFormat("antigo").id).toBe("post-instagram");
+    expect(contentTemplate(undefined).id).toBe("classico-verde");
+  });
+
+  it("API aceita conteúdo antigo sem os campos novos e valida os novos", () => {
+    const legacy = ideaSchema.parse({ title: "Bolo da semana" });
+    expect(legacy).toMatchObject({
+      format: "post-instagram",
+      template: "classico-verde",
+      headline: "",
+      cta: "Encomende pelo WhatsApp",
+      scheduledTime: "",
+      status: "ideia",
+    });
+    expect(ideaSchema.safeParse({
+      title: "Story", format: "story-instagram", template: "claro-premium",
+      scheduledTime: "18:30", headline: "Fresquinho", cta: "Peça pelo WhatsApp",
+    }).success).toBe(true);
+    expect(ideaSchema.safeParse({ title: "Story", format: "reels" }).success).toBe(false);
+    expect(ideaSchema.safeParse({ title: "Story", scheduledTime: "25:99" }).success).toBe(false);
+  });
+
+  it("gerar semana mistura Story, Post, Status e Mensagem", () => {
+    const formats = WEEK_CONTENT_PLAN.map((plan) => plan.format);
+    expect(new Set(formats)).toEqual(new Set([
+      "story-instagram", "post-instagram", "status-whatsapp", "mensagem-whatsapp",
+    ]));
+    expect(WEEK_CONTENT_PLAN.every((plan) => /^\d{2}:\d{2}$/.test(plan.scheduledTime))).toBe(true);
+    const repository = readFileSync(new URL("../src/lib/repository.ts", import.meta.url), "utf8");
+    expect(repository).toContain("WEEK_CONTENT_PLAN");
+  });
+
+  it("migration 0004 é idempotente e dá defaults a conteúdos antigos", () => {
+    const sql = readFileSync(
+      new URL("../db/migrations/0004_content_studio.sql", import.meta.url),
+      "utf8",
+    );
+    expect(sql).toContain("ADD COLUMN IF NOT EXISTS format");
+    expect(sql).toContain("DEFAULT 'post-instagram'");
+    expect(sql).toContain("DEFAULT 'classico-verde'");
+    expect(sql).toContain("content_ideas_format_check");
+    expect(sql).toContain("scheduled_time");
+  });
+
+  it("texto da arte é curto, sem repetir preço/WhatsApp da legenda", () => {
+    const product = catalog.products[0];
+    const input = {
+      idea: {
+        title: `${product.name} — sabor caseiro`,
+        caption: `✨ ${product.name}\n\nReceita da família, cobertura generosa.\n\n• Valor: R$ 65,00\n\n📲 Encomendas pelo WhatsApp: 11 96309-6822\n\n— Selma | Cantinho Monteiro`,
+        format: "story-instagram" as const,
+        template: "classico-verde" as const,
+        headline: "",
+        cta: "Encomende pelo WhatsApp",
+        photoUrl: product.photoUrl,
+      },
+      product,
+      store: catalog.store,
+    };
+    const text = contentArtText(input);
+    expect(text.headline).toBe(product.name);
+    expect(text.description).toBe("Receita da família, cobertura generosa.");
+    expect(text.priceLabel).toContain("65,00");
+    expect(contentArtFileName(input)).toContain("1080x1920");
+  });
+
+  it("quebra de texto da arte respeita largura e limite de linhas", () => {
+    const measure = (value: string) => value.length * 10;
+    const lines = wrapTextLines(
+      "Bolo de cenoura com chocolate feito sob encomenda para compartilhar",
+      220, measure, 2,
+    );
+    expect(lines).toHaveLength(2);
+    expect(lines.every((line) => measure(line) <= 220)).toBe(true);
+    expect(lines[1].endsWith("…")).toBe(true);
+  });
+
+  it("estúdio compartilha/baixa arte e não promete publicação automática", () => {
+    const studio = readFileSync(new URL("../src/components/ContentStudio.tsx", import.meta.url), "utf8");
+    const art = readFileSync(new URL("../src/lib/content-art.ts", import.meta.url), "utf8");
+    expect(studio).toContain("Compartilhar arte");
+    expect(studio).toContain("Baixar imagem");
+    expect(studio).toContain("Copiar foto + legenda");
+    expect(studio).toContain("Abrir WhatsApp");
+    expect(studio).toContain("navigator.canShare");
+    expect(studio).toContain("Marcar como publicado");
+    expect(studio).not.toContain("publicar automaticamente");
+    expect(art).toContain("canvas.width = W");
+    expect(art).toContain("drawCover");
+    expect(art).toContain("image/png");
   });
 });

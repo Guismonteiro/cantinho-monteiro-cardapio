@@ -114,6 +114,18 @@ export const ideaSchema = z.object({
   hashtags: z.string().trim().max(1000).default(""),
   status: z.enum(["ideia", "agendado", "postado"]).default("ideia"),
   scheduledFor: dateSchema.nullable().optional(),
+  scheduledTime: z.string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Horário inválido")
+    .or(z.literal(""))
+    .default(""),
+  format: z.enum([
+    "story-instagram", "post-instagram", "status-whatsapp", "mensagem-whatsapp",
+  ]).default("post-instagram"),
+  template: z.enum([
+    "classico-verde", "claro-premium", "destaque-terracota",
+  ]).default("classico-verde"),
+  headline: z.string().trim().max(120).default(""),
+  cta: z.string().trim().min(2).max(80).default("Encomende pelo WhatsApp"),
 });
 
 
