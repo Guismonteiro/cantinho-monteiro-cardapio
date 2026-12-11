@@ -33,6 +33,22 @@ const paymentLabels: Record<Order["paymentStatus"], string> = {
   pendente: "Aguardando Pix", sinal: "Sinal recebido", pago: "Pago via Pix",
 };
 const roleLabels: Record<Role, string> = { owner: "Proprietária", admin: "Administrador", staff: "Equipe" };
+const tabItems: { value: Tab; label: string; shortLabel: string; icon: string }[] = [
+  { value: "pedidos", label: "Pedidos", shortLabel: "Pedidos", icon: "M6 3h12v18l-3-2-3 2-3-2-3 2V3Zm3 5h6M9 12h6" },
+  { value: "cardapio", label: "Cardápio", shortLabel: "Cardápio", icon: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" },
+  { value: "financas", label: "Finanças", shortLabel: "Finanças", icon: "M4 19V9m6 10V5m6 14v-8m4 8H2" },
+  { value: "conteudo", label: "Conteúdo", shortLabel: "Conteúdo", icon: "M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4M8.5 9h.01" },
+  { value: "loja", label: "Loja e equipe", shortLabel: "Loja", icon: "M4 10v10h16V10M3 6l1.5-3h15L21 6c0 2-1.5 3.5-3.5 3.5S14 8 14 6c0 2-1.5 3.5-3.5 3.5S7 8 7 6c0 2-1.5 3.5-3.5 3.5S0 8 3 6Z" },
+];
+
+function TabIcon({ path }: { path: string }) {
+  return (
+    <svg className="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={path} />
+    </svg>
+  );
+}
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
@@ -109,21 +125,27 @@ export default function AdminApp() {
         <Link className="brand-mini" href="/">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={data.store.logoUrl || "/assets/logo.jpg"} alt="" />
-          {data.store.name} · Gestão
+          <span className="brand-mini-text">
+            <span>{data.store.name}</span>
+            <small>Gestão</small>
+          </span>
         </Link>
-        <div className="actions" style={{ marginTop: 0 }}>
-          <span className="badge">{data.user.email} · {roleLabels[data.member.role]}</span>
-          <Link className="btn-secondary" href="/" target="_blank" rel="noreferrer">Ver cardápio</Link>
+        <div className="admin-head-actions">
+          <span className="admin-user" title={data.user.email}>{data.user.email} · {roleLabels[data.member.role]}</span>
+          <Link className="btn-secondary" href="/" target="_blank" rel="noreferrer">Cardápio</Link>
           <button className="btn-ghost" type="button" onClick={async () => { await authClient.signOut(); await load(); }}>Sair</button>
         </div>
       </header>
 
       <nav className="tabs" aria-label="Áreas da gestão">
-        {([
-          ["pedidos", "Pedidos"], ["cardapio", "Cardápio"], ["financas", "Finanças"],
-          ["conteudo", "Conteúdo"], ["loja", "Loja e equipe"],
-        ] as [Tab, string][]).map(([value, label]) => (
-          <button key={value} type="button" className={tab === value ? "active" : ""} onClick={() => setTab(value)}>{label}</button>
+        {tabItems.map((item) => (
+          <button key={item.value} type="button" className={tab === item.value ? "active" : ""}
+            aria-current={tab === item.value ? "page" : undefined}
+            onClick={() => setTab(item.value)}>
+            <TabIcon path={item.icon} />
+            <span className="tab-label-full">{item.label}</span>
+            <span className="tab-label-short">{item.shortLabel}</span>
+          </button>
         ))}
       </nav>
 
@@ -198,7 +220,7 @@ function AuthScreen({
       <section className="auth-card">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/assets/logo.jpg" alt="Cantinho Monteiro" />
-        <h1 style={{ fontSize: "2.2rem" }}>Gestão Cantinho Monteiro</h1>
+        <h1>Gestão Cantinho Monteiro</h1>
         <p className="muted">Cada pessoa entra com seu próprio login. Criar conta não libera acesso sozinho: o email precisa estar na equipe da loja.</p>
         {error && error.status !== 401 && <div className="error-box">{error.message}</div>}
         {message && <div className="success-box">{message}</div>}
@@ -271,11 +293,13 @@ function OrdersTab({ data, run }: { data: AdminData; run: (action: () => Promise
 
   return (
     <section>
+      <h2 className="section-title">Pedidos</h2>
+      <p className="section-subtitle">Acompanhe, prepare e avise cada cliente pelo WhatsApp.</p>
       <div className="stats-grid">
         <div className="stat"><strong>{reminders.today.length}</strong><span>para hoje</span></div>
         <div className="stat"><strong>{reminders.tomorrow.length}</strong><span>para amanhã</span></div>
-        <div className="stat"><strong>{reminders.overdue.length}</strong><span>abertos de dias anteriores</span></div>
-        <div className="stat"><strong>{reminders.pending.length}</strong><span>aguardando pagamento</span></div>
+        <div className="stat"><strong>{reminders.overdue.length}</strong><span>abertos anteriores</span></div>
+        <div className="stat"><strong>{reminders.pending.length}</strong><span>aguardando Pix</span></div>
       </div>
 
       <div className="toolbar">
@@ -284,7 +308,7 @@ function OrdersTab({ data, run }: { data: AdminData; run: (action: () => Promise
           <option value="todos">Todos os status</option>
           {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
-        <button className="btn" type="button" onClick={() => setShowForm(!showForm)}>{showForm ? "Fechar formulário" : "Novo pedido manual"}</button>
+        <button className="btn" type="button" onClick={() => setShowForm(!showForm)}>{showForm ? "Fechar" : "Novo pedido"}</button>
       </div>
 
       {showForm && <ManualOrderForm data={data} run={run} onDone={() => setShowForm(false)} />}
@@ -293,58 +317,86 @@ function OrdersTab({ data, run }: { data: AdminData; run: (action: () => Promise
         {!filtered.length && <div className="panel">Nenhum pedido encontrado.</div>}
         {filtered.map((order) => (
           <article className="order-card" key={order.id}>
-            <div className="card-head">
+            <div className="order-head">
               <div>
-                <h3>{order.customerName}</h3>
-                <p className="muted">
+                <h3 className="order-customer">{order.customerName}</h3>
+                <p className="order-contact">
                   {order.customerPhone ? maskPhone(order.customerPhone) : "Sem WhatsApp"} · {order.channel}
                 </p>
-                <p className="order-schedule-summary">
-                  <strong>Programado:</strong> {order.deliveryType} em {formatDateBR(order.deliveryDate)}{order.deliveryTime ? ` às ${order.deliveryTime}` : ""}
-                  {order.status === "entregue" && order.deliveredAt && (
-                    <><br /><strong>Entregue em:</strong> {formatDateTimeBR(order.deliveredAt)}</>
-                  )}
-                </p>
               </div>
-              <div>
-                <span className="badge">{statusLabels[order.status]}</span>{" "}
+              <div className="badge-row">
+                <span className="badge">{statusLabels[order.status]}</span>
                 <span className={`badge ${order.paymentStatus === "pago" ? "" : "warn"}`}>{paymentLabels[order.paymentStatus]}</span>
               </div>
             </div>
-            {order.items.map((item) => (
-              <div className="cart-line" key={item.id}>
-                <span>{item.quantity}× {item.name}{item.sizeLabel ? ` (${item.sizeLabel})` : ""}</span>
-                <strong>{formatBRL(item.lineTotalCents)}</strong>
+
+            <dl className="order-schedule">
+              <div className="schedule-row">
+                <dt>Programado</dt>
+                <dd>{order.deliveryType === "entrega" ? "Entrega" : "Retirada"} · {formatDateBR(order.deliveryDate)}{order.deliveryTime ? ` às ${order.deliveryTime}` : ""}</dd>
               </div>
-            ))}
-            <div className="total-line"><span>Total</span><span>{formatBRL(order.totalCents)}</span></div>
-            {order.address && <p><strong>Endereço:</strong> {order.address}</p>}
-            {order.notes && <p><strong>Observações:</strong> {order.notes}</p>}
-            <OrderScheduleEditor key={`${order.id}-${order.status}-${order.deliveryDate}-${order.deliveryTime}-${order.deliveryType}-${order.address}-${order.deliveredAt || ""}`} order={order} patch={patch} />
-            <div className="actions">
-              <select value={order.status} aria-label="Status do pedido"
-                onChange={(e) => void patch(order, { status: e.target.value as Order["status"] })}>
-                {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select>
-              <select value={order.paymentStatus} aria-label="Pagamento do pedido"
-                onChange={(e) => void patch(order, { paymentStatus: e.target.value as Order["paymentStatus"] })}>
-                {Object.entries(paymentLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select>
-              {order.customerPhone && (
-                <>
-                  <a className="btn-secondary" target="_blank" rel="noreferrer"
-                    href={whatsappUrl(order.customerPhone, statusMessage(order, data.store))}>Avisar status no WhatsApp</a>
-                  {order.paymentStatus !== "pago" && (
-                    <a className="btn-secondary" target="_blank" rel="noreferrer"
-                      href={whatsappUrl(order.customerPhone, paymentMessage(order, data.store))}>Lembrar pagamento Pix</a>
-                  )}
-                </>
+              {order.status === "entregue" && (
+                <div className="schedule-row actual">
+                  <dt>Entregue</dt>
+                  <dd>{order.deliveredAt
+                    ? formatDateTimeBR(order.deliveredAt)
+                    : <span className="schedule-missing">Horário real não registrado</span>}</dd>
+                </div>
               )}
+            </dl>
+
+            <div className="order-items">
+              {order.items.map((item) => (
+                <div className="order-item-line" key={item.id}>
+                  <span>{item.quantity}× {item.name}{item.sizeLabel ? ` (${item.sizeLabel})` : ""}</span>
+                  <strong>{formatBRL(item.lineTotalCents)}</strong>
+                </div>
+              ))}
             </div>
-            <details style={{ marginTop: ".8rem" }}>
+            <div className="total-line"><span>Total</span><span>{formatBRL(order.totalCents)}</span></div>
+            {order.address && <p className="order-note"><strong>Endereço:</strong> {order.address}</p>}
+            {order.notes && <p className="order-note"><strong>Observações:</strong> {order.notes}</p>}
+
+            <div className="order-controls">
+              <div className="field">
+                <label htmlFor={`order-status-${order.id}`}>Status</label>
+                <select id={`order-status-${order.id}`} value={order.status}
+                  onChange={(e) => void patch(order, { status: e.target.value as Order["status"] })}>
+                  {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor={`order-payment-${order.id}`}>Pagamento</label>
+                <select id={`order-payment-${order.id}`} value={order.paymentStatus}
+                  onChange={(e) => void patch(order, { paymentStatus: e.target.value as Order["paymentStatus"] })}>
+                  {Object.entries(paymentLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </div>
+            </div>
+
+            {order.customerPhone && (
+              <div className="order-actions">
+                <a className="btn-whatsapp" target="_blank" rel="noreferrer"
+                  href={whatsappUrl(order.customerPhone, statusMessage(order, data.store))}>
+                  Avisar no WhatsApp
+                </a>
+                {order.paymentStatus !== "pago" && (
+                  <a className="btn-secondary" target="_blank" rel="noreferrer"
+                    href={whatsappUrl(order.customerPhone, paymentMessage(order, data.store))}>
+                    Lembrar pagamento Pix
+                  </a>
+                )}
+              </div>
+            )}
+
+            <OrderScheduleEditor key={`${order.id}-${order.status}-${order.deliveryDate}-${order.deliveryTime}-${order.deliveryType}-${order.address}-${order.deliveredAt || ""}`} order={order} patch={patch} />
+
+            <details className="message-details">
               <summary>Ver mensagens prontas</summary>
-              <pre className="message-preview">{statusMessage(order, data.store)}</pre>
-              {order.paymentStatus !== "pago" && <pre className="message-preview">{paymentMessage(order, data.store)}</pre>}
+              <div className="message-details-body">
+                <pre className="message-preview">{statusMessage(order, data.store)}</pre>
+                {order.paymentStatus !== "pago" && <pre className="message-preview">{paymentMessage(order, data.store)}</pre>}
+              </div>
             </details>
           </article>
         ))}
@@ -366,68 +418,115 @@ function OrderScheduleEditor({ order, patch }: {
   const [deliveryTime, setDeliveryTime] = useState(order.deliveryTime);
   const [deliveryType, setDeliveryType] = useState<Order["deliveryType"]>(order.deliveryType);
   const [address, setAddress] = useState(order.address);
-  const [deliveredAt, setDeliveredAt] = useState(dateTimeLocalInSaoPaulo(order.deliveredAt));
+  const initialActual = dateTimeLocalInSaoPaulo(order.deliveredAt)
+    || dateTimeLocalInSaoPaulo(new Date());
+  const [actualDate, setActualDate] = useState(initialActual.slice(0, 10));
+  const [actualTime, setActualTime] = useState(initialActual.slice(11, 16));
 
   const scheduleChanged = deliveryDate !== order.deliveryDate
     || deliveryTime !== order.deliveryTime
     || deliveryType !== order.deliveryType
     || address !== order.address;
-  const actualChanged = deliveredAt !== dateTimeLocalInSaoPaulo(order.deliveredAt);
+  const actualValue = actualDate && actualTime ? `${actualDate}T${actualTime}` : "";
+  const actualChanged = !order.deliveredAt
+    || actualValue !== dateTimeLocalInSaoPaulo(order.deliveredAt);
   const scheduleInvalid = !deliveryDate || (deliveryType === "entrega" && address.trim().length < 8);
 
+  function registerNow() {
+    const now = dateTimeLocalInSaoPaulo(new Date());
+    setActualDate(now.slice(0, 10));
+    setActualTime(now.slice(11, 16));
+    void patch(order, { deliveredAt: now }, "Entrega registrada agora.");
+  }
+
   return (
-    <div className="schedule-editor">
-      <div className="schedule-editor-head">
-        <strong>Data e horário</strong>
-        <span>Programado é a previsão; entregue em é o que aconteceu de verdade.</span>
-      </div>
-      <div className="schedule-grid">
-        <div className="field">
-          <label htmlFor={`scheduled-date-${order.id}`}>Data programada</label>
-          <input id={`scheduled-date-${order.id}`} type="date" value={deliveryDate}
-            onChange={(e) => setDeliveryDate(e.target.value)} />
+    <details className="schedule-details">
+      <summary>
+        <span className="schedule-summary-copy">
+          <span>Ajustar data e horário</span>
+          <small>Programação e entrega real</small>
+        </span>
+      </summary>
+      <div className="schedule-editor">
+        <div className="schedule-editor-head">
+          <strong>Programação</strong>
+          <span>É a previsão combinada com a cliente.</span>
         </div>
-        <div className="field">
-          <label htmlFor={`scheduled-time-${order.id}`}>Horário programado</label>
-          <input id={`scheduled-time-${order.id}`} type="time" value={deliveryTime}
-            onChange={(e) => setDeliveryTime(e.target.value)} />
+        <div className="schedule-grid">
+          <div className="field">
+            <label htmlFor={`scheduled-date-${order.id}`}>Data</label>
+            <input id={`scheduled-date-${order.id}`} type="date" value={deliveryDate}
+              onChange={(e) => setDeliveryDate(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor={`scheduled-time-${order.id}`}>Horário</label>
+            <input id={`scheduled-time-${order.id}`} type="time" value={deliveryTime}
+              onChange={(e) => setDeliveryTime(e.target.value)} />
+          </div>
+          <div className="field full">
+            <label>Retirada ou entrega</label>
+            <div className="segmented" role="group" aria-label="Tipo do pedido">
+              <button type="button" className={deliveryType === "retirada" ? "active" : ""}
+                aria-pressed={deliveryType === "retirada"}
+                onClick={() => setDeliveryType("retirada")}>Retirada</button>
+              <button type="button" className={deliveryType === "entrega" ? "active" : ""}
+                aria-pressed={deliveryType === "entrega"}
+                onClick={() => setDeliveryType("entrega")}>Entrega</button>
+            </div>
+          </div>
+          {deliveryType === "entrega" && (
+            <div className="field full">
+              <label htmlFor={`delivery-address-${order.id}`}>Endereço</label>
+              <input id={`delivery-address-${order.id}`} value={address}
+                onChange={(e) => setAddress(e.target.value)} placeholder="Endereço completo" />
+            </div>
+          )}
         </div>
-        <div className="field">
-          <label htmlFor={`delivery-type-${order.id}`}>Tipo</label>
-          <select id={`delivery-type-${order.id}`} value={deliveryType}
-            onChange={(e) => setDeliveryType(e.target.value as Order["deliveryType"])}>
-            <option value="retirada">Retirada</option>
-            <option value="entrega">Entrega</option>
-          </select>
-        </div>
-        {deliveryType === "entrega" && (
-          <div className="field schedule-address">
-            <label htmlFor={`delivery-address-${order.id}`}>Endereço</label>
-            <input id={`delivery-address-${order.id}`} value={address}
-              onChange={(e) => setAddress(e.target.value)} placeholder="Endereço completo" />
+        {scheduleChanged && (
+          <button className="btn schedule-save" type="button" disabled={scheduleInvalid}
+            onClick={() => void patch(order, { deliveryDate, deliveryTime, deliveryType, address }, "Programação atualizada.")}>
+            Salvar programação
+          </button>
+        )}
+
+        {order.status === "entregue" && (
+          <div className="actual-delivery-editor">
+            <div className="actual-delivery-head">
+              <strong>Entrega real</strong>
+              <span>{order.deliveredAt
+                ? "Data e hora em que a entrega aconteceu de verdade."
+                : "Este pedido antigo ainda não tem o horário real. Registre agora ou ajuste abaixo."}</span>
+            </div>
+            <div className="actual-delivery-grid">
+              <div className="field">
+                <label htmlFor={`delivered-date-${order.id}`}>Data real</label>
+                <input id={`delivered-date-${order.id}`} type="date" value={actualDate}
+                  onChange={(e) => setActualDate(e.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor={`delivered-time-${order.id}`}>Hora real</label>
+                <input id={`delivered-time-${order.id}`} type="time" value={actualTime}
+                  onChange={(e) => setActualTime(e.target.value)} />
+              </div>
+            </div>
+            <div className="actual-delivery-actions">
+              {!order.deliveredAt && (
+                <button className="btn" type="button" onClick={registerNow}>
+                  Registrar entrega agora
+                </button>
+              )}
+              {actualChanged && (
+                <button className={order.deliveredAt ? "btn" : "btn-secondary"} type="button"
+                  disabled={!actualValue}
+                  onClick={() => void patch(order, { deliveredAt: actualValue }, "Data real da entrega atualizada.")}>
+                  Salvar data e hora reais
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
-      <div className="actions">
-        <button className="btn-secondary" type="button" disabled={!scheduleChanged || scheduleInvalid}
-          onClick={() => void patch(order, { deliveryDate, deliveryTime, deliveryType, address }, "Programação atualizada.")}>
-          Salvar programação
-        </button>
-      </div>
-      {order.status === "entregue" && (
-        <div className="actual-delivery-editor">
-          <div className="field">
-            <label htmlFor={`delivered-at-${order.id}`}>Entregue em (data e hora reais)</label>
-            <input id={`delivered-at-${order.id}`} type="datetime-local" value={deliveredAt}
-              onChange={(e) => setDeliveredAt(e.target.value)} />
-          </div>
-          <button className="btn-secondary" type="button" disabled={!actualChanged || !deliveredAt}
-            onClick={() => void patch(order, { deliveredAt }, "Data real da entrega atualizada.")}>
-            Salvar entrega real
-          </button>
-        </div>
-      )}
-    </div>
+    </details>
   );
 }
 
@@ -472,8 +571,8 @@ function ManualOrderForm({ data, run, onDone }: {
     <form className="panel" onSubmit={submit} style={{ marginBottom: "1rem" }}>
       <h2>Novo pedido manual</h2>
       <div className="form-grid">
-        <div className="field"><label>Nome da cliente *</label><input value={form.customerName} onChange={(e) => setForm({ ...form, customerName: e.target.value })} required /></div>
-        <div className="field"><label>WhatsApp da cliente</label><input value={form.customerPhone} onChange={(e) => setForm({ ...form, customerPhone: maskPhone(e.target.value) })} placeholder="(11) 99999-9999" /></div>
+        <div className="field full"><label>Nome da cliente *</label><input value={form.customerName} onChange={(e) => setForm({ ...form, customerName: e.target.value })} required /></div>
+        <div className="field full"><label>WhatsApp da cliente</label><input value={form.customerPhone} onChange={(e) => setForm({ ...form, customerPhone: maskPhone(e.target.value) })} placeholder="(11) 99999-9999" /></div>
         <div className="field"><label>Canal</label>
           <select value={form.channel} onChange={(e) => setForm({ ...form, channel: e.target.value })}>
             <option value="whatsapp">WhatsApp</option><option value="instagram">Instagram</option>
@@ -490,7 +589,7 @@ function ManualOrderForm({ data, run, onDone }: {
         {form.deliveryType === "entrega" && (
           <div className="field full"><label>Endereço</label><input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></div>
         )}
-        <div className="field"><label>Produto do cardápio</label>
+        <div className="field full"><label>Produto do cardápio</label>
           <select value={productId} onChange={(e) => setProductId(e.target.value)}>
             {activeProducts.map((p) => <option key={p.id} value={p.id}>{p.name} — {formatBRL(p.priceCents)}</option>)}
           </select>
@@ -500,7 +599,7 @@ function ManualOrderForm({ data, run, onDone }: {
             {Array.from({ length: 20 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
         </div>
-        <div className="field"><label>Ou item avulso</label><input value={customName} onChange={(e) => setCustomName(e.target.value)} placeholder="Nome do item" /></div>
+        <div className="field full"><label>Ou item avulso</label><input value={customName} onChange={(e) => setCustomName(e.target.value)} placeholder="Nome do item" /></div>
         <div className="field"><label>Preço do item avulso (R$)</label><input inputMode="decimal" value={customPrice} onChange={(e) => setCustomPrice(e.target.value)} placeholder="0,00" /></div>
         <div className="field full"><label>Observações</label><textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></div>
       </div>
@@ -527,8 +626,8 @@ function ProductsTab({ data, canAdmin, run }: {
   const [showForm, setShowForm] = useState(false);
   return (
     <section>
-      <div className="toolbar">
-        <h2 style={{ margin: 0, flex: 1 }}>Cardápio</h2>
+      <div className="toolbar-heading">
+        <h2 className="section-title">Cardápio</h2>
         {canAdmin && <button className="btn" type="button" onClick={() => { setEditing(null); setShowForm(!showForm); }}>
           {showForm ? "Fechar" : "Novo produto"}</button>}
       </div>
@@ -649,7 +748,8 @@ function FinanceTab({ data }: { data: AdminData }) {
 
   return (
     <section>
-      <h2>Finanças</h2>
+      <h2 className="section-title">Finanças</h2>
+      <p className="section-subtitle">Resumo simples do que entrou e do que falta receber.</p>
       <div className="stats-grid">
         <div className="stat"><strong>{formatBRL(data.finance.weekRevenueCents)}</strong><span>receita entregue na semana</span></div>
         <div className="stat"><strong>{formatBRL(data.finance.monthRevenueCents)}</strong><span>receita entregue no mês</span></div>
@@ -700,8 +800,8 @@ function ContentTab({ data, run }: {
 
   return (
     <section>
-      <div className="toolbar">
-        <h2 style={{ margin: 0, flex: 1 }}>Conteúdo para Instagram</h2>
+      <div className="toolbar-heading">
+        <h2 className="section-title">Conteúdo</h2>
         <button className="btn-secondary" type="button" onClick={() => void run(async () => {
           await api("/api/admin/ideas/generate-week", { method: "POST", body: "{}" });
         }, "Semana de conteúdo gerada.")}>Gerar semana</button>
@@ -721,12 +821,12 @@ function ContentTab({ data, run }: {
             </div>
             {idea.photoUrl && (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={idea.photoUrl} alt="" style={{ width: "100%", maxHeight: 320, objectFit: "cover", borderRadius: 16 }} />
+              <img className="idea-photo" src={idea.photoUrl} alt="" />
             )}
-            <p style={{ whiteSpace: "pre-wrap" }}>{idea.caption}</p>
+            <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{idea.caption}</p>
             <p className="muted">{idea.hashtags}</p>
             <div className="actions">
-              <button className="btn-secondary" type="button" onClick={() => void copyIdea(idea)}>Copiar foto + legenda</button>
+              <button className="btn-secondary" type="button" onClick={() => void copyIdea(idea)}>Copiar legenda</button>
               {idea.photoUrl && <a className="btn-secondary" href={idea.photoUrl} target="_blank" rel="noreferrer">Ver foto</a>}
               <button className="btn-secondary" type="button" onClick={() => { setEditing(idea); setShowForm(true); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Editar</button>
               <button className="btn-danger" type="button" onClick={() => {
@@ -959,9 +1059,9 @@ function StoreTab({ data, canAdmin, run }: {
     <section className="admin-grid">
       <div className="panel">
         <h2>Links</h2>
-        <p><strong>Cardápio público</strong><br /><a href={`${siteUrl}/`} target="_blank" rel="noreferrer">{siteUrl}/</a></p>
+        <p><strong>Cardápio público</strong><br /><a className="link-url" href={`${siteUrl}/`} target="_blank" rel="noreferrer">{siteUrl}/</a></p>
         <button className="btn-secondary" type="button" onClick={() => void copy(`${siteUrl}/`)}>Copiar link do cardápio</button>
-        <p style={{ marginTop: "1.2rem" }}><strong>Gestão da família</strong><br /><a href={`${siteUrl}/gestao`} target="_blank" rel="noreferrer">{siteUrl}/gestao</a></p>
+        <p style={{ marginTop: "1.2rem" }}><strong>Gestão da família</strong><br /><a className="link-url" href={`${siteUrl}/gestao`} target="_blank" rel="noreferrer">{siteUrl}/gestao</a></p>
         <button className="btn-secondary" type="button" onClick={() => void copy(`${siteUrl}/gestao`)}>Copiar link da gestão</button>
         <p className="muted">Envie o link da gestão só para quem vai gerir. Cada pessoa entra com o próprio email e senha.</p>
       </div>
@@ -1000,7 +1100,7 @@ function StoreTab({ data, canAdmin, run }: {
             }, "Pessoa adicionada à equipe.");
           }}>
             <div className="form-grid">
-              <div className="field"><label>Email</label><input type="email" value={member.email} onChange={(e) => setMember({ ...member, email: e.target.value })} required /></div>
+              <div className="field full"><label>Email</label><input type="email" value={member.email} onChange={(e) => setMember({ ...member, email: e.target.value })} required /></div>
               <div className="field"><label>Papel</label>
                 <select value={member.role} onChange={(e) => setMember({ ...member, role: e.target.value as Role })}>
                   <option value="staff">Equipe</option>
@@ -1014,10 +1114,10 @@ function StoreTab({ data, canAdmin, run }: {
         )}
         <div className="card-list" style={{ marginTop: "1rem" }}>
           {data.members.map((item) => (
-            <div className="cart-line" key={item.id}>
+            <div className="cart-line member-row" key={item.id}>
               <span>{item.email}<br /><small className="muted">{roleLabels[item.role]} · {item.active ? "ativo" : "inativo"}{item.authUserId ? " · conta vinculada" : " · aguardando cadastro"}</small></span>
               {canAdmin && item.id !== data.member.id && (
-                <span className="actions" style={{ marginTop: 0 }}>
+                <span className="member-actions">
                   <select value={item.role} aria-label={`Papel de ${item.email}`} onChange={(e) => void run(async () => {
                     await api(`/api/admin/members/${item.id}`, {
                       method: "PATCH",

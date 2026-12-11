@@ -230,12 +230,12 @@ export default function PublicMenu({ catalog }: { catalog: Catalog }) {
                 <h2>Sua encomenda</h2>
                 {error && <div className="error-box" role="alert">{error}</div>}
                 <div className="form-grid">
-                  <div className="field">
+                  <div className="field full">
                     <label htmlFor="customerName">Seu nome *</label>
                     <input id="customerName" autoComplete="name" value={form.customerName}
                       onChange={(e) => setForm({ ...form, customerName: e.target.value })} required />
                   </div>
-                  <div className="field">
+                  <div className="field full">
                     <label htmlFor="customerPhone">Seu WhatsApp *</label>
                     <input id="customerPhone" type="tel" inputMode="tel" autoComplete="tel" placeholder="(11) 99999-9999"
                       value={form.customerPhone}
