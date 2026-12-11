@@ -15,7 +15,10 @@ import {
   DEFAULT_CONTENT_CTA,
   WEEK_CONTENT_PLAN,
   contentFormat,
+  contentPhotoFit,
   contentTemplate,
+  normalizeContentPhotoPosition,
+  normalizeContentPhotoZoom,
 } from "./content-studio";
 import type {
   Catalog, Category, ContentIdea, Member, Order, Product, Role, Store,
@@ -97,6 +100,11 @@ function mapIdea(row: Row): ContentIdea {
     template: contentTemplate(text(row.template) || undefined).id,
     headline: text(row.headline),
     cta: text(row.cta) || DEFAULT_CONTENT_CTA,
+    // Registros antigos (antes da migration 0005) usam automático centralizado.
+    photoFit: contentPhotoFit(text(row.photo_fit) || undefined),
+    photoZoom: normalizeContentPhotoZoom(row.photo_zoom),
+    photoPositionX: normalizeContentPhotoPosition(row.photo_position_x),
+    photoPositionY: normalizeContentPhotoPosition(row.photo_position_y),
     createdAt: dateTimeText(row.created_at),
   };
 }
@@ -670,12 +678,18 @@ export async function saveIdea(context: AuthorizedContext, input: {
   status: ContentIdea["status"]; scheduledFor?: string | null;
   scheduledTime?: string; format?: ContentIdea["format"];
   template?: ContentIdea["template"]; headline?: string; cta?: string;
+  photoFit?: ContentIdea["photoFit"]; photoZoom?: number;
+  photoPositionX?: number; photoPositionY?: number;
 }, ideaId?: string) {
   const format = contentFormat(input.format).id;
   const template = contentTemplate(input.template).id;
   const headline = (input.headline || "").trim();
   const cta = (input.cta || "").trim() || DEFAULT_CONTENT_CTA;
   const scheduledTime = input.scheduledTime || "";
+  const photoFit = contentPhotoFit(input.photoFit);
+  const photoZoom = normalizeContentPhotoZoom(input.photoZoom);
+  const photoPositionX = normalizeContentPhotoPosition(input.photoPositionX);
+  const photoPositionY = normalizeContentPhotoPosition(input.photoPositionY);
   const sql = getSql();
   let id = ideaId;
   if (ideaId) {
@@ -684,6 +698,8 @@ export async function saveIdea(context: AuthorizedContext, input: {
         caption = ${input.caption}, hashtags = ${input.hashtags}, status = ${input.status},
         scheduled_for = ${input.scheduledFor || null}, scheduled_time = ${scheduledTime},
         format = ${format}, template = ${template}, headline = ${headline}, cta = ${cta},
+        photo_fit = ${photoFit}, photo_zoom = ${photoZoom},
+        photo_position_x = ${photoPositionX}, photo_position_y = ${photoPositionY},
         updated_at = now()
       WHERE id = ${ideaId} AND store_id = ${context.store.id} AND deleted_at IS NULL RETURNING id` as Row[];
     if (!rows[0]) throw new AppError("Ideia não encontrada.", 404, "idea_not_found");
@@ -691,11 +707,13 @@ export async function saveIdea(context: AuthorizedContext, input: {
     const rows = await sql`
       INSERT INTO content_ideas (
         store_id, product_id, title, caption, hashtags, status, scheduled_for,
-        scheduled_time, format, template, headline, cta
+        scheduled_time, format, template, headline, cta,
+        photo_fit, photo_zoom, photo_position_x, photo_position_y
       )
       VALUES (${context.store.id}, ${input.productId || null}, ${input.title}, ${input.caption},
               ${input.hashtags}, ${input.status}, ${input.scheduledFor || null},
-              ${scheduledTime}, ${format}, ${template}, ${headline}, ${cta})
+              ${scheduledTime}, ${format}, ${template}, ${headline}, ${cta},
+              ${photoFit}, ${photoZoom}, ${photoPositionX}, ${photoPositionY})
       RETURNING id` as Row[];
     id = text(rows[0].id);
   }
@@ -744,12 +762,14 @@ export async function generateWeekIdeas(context: AuthorizedContext) {
     await sql`
       INSERT INTO content_ideas (
         store_id, product_id, title, caption, hashtags, status, scheduled_for,
-        scheduled_time, format, template, headline, cta
+        scheduled_time, format, template, headline, cta,
+        photo_fit, photo_zoom, photo_position_x, photo_position_y
       )
       VALUES (${context.store.id}, ${product.id}, ${title}, ${standard.caption},
               ${standard.hashtags}, 'agendado', ${scheduledFor},
               ${plan.scheduledTime}, ${plan.format}, ${plan.template},
-              ${text(product.name)}, ${DEFAULT_CONTENT_CTA})`;
+              ${text(product.name)}, ${DEFAULT_CONTENT_CTA},
+              'automatico', 100, 50, 50)`;
     created += 1;
   }
   await audit(context, "content.generate_week", "content_idea", null, { created });
