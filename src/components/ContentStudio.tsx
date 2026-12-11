@@ -1,8 +1,8 @@
 "use client";
 
 import { FormEvent, useMemo, useState } from "react";
-import { buildStandardCaption, captionForCopy } from "@/lib/captions";
-import { contentArtFileName, contentArtText, renderContentArt } from "@/lib/content-art";
+import { buildStandardCaption, captionForCopy, ensureStandardCaption } from "@/lib/captions";
+import { contentArtFileName, contentArtLayout, contentArtText, renderContentArt } from "@/lib/content-art";
 import {
   CONTENT_FORMATS,
   CONTENT_TEMPLATES,
@@ -174,25 +174,65 @@ export function ContentTab({ data, run, request, onOpenPhoto }: {
     setFeedback((current) => ({ ...current, [idea.id]: message }));
   }
 
+  /**
+   * Legenda antiga é padronizada antes de compartilhar/copiar e a versão
+   * nova é salva. A gravação começa sem bloquear o gesto do usuário, para
+   * não perder a abertura do compartilhamento/clipboard no Safari.
+   */
+  function prepareCaption(idea: ContentIdea, draft: IdeaDraft) {
+    const ensured = ensureStandardCaption({
+      store: data.store,
+      product: linkedProduct(idea, draft),
+      title: draft.title,
+      caption: draft.caption,
+      hashtags: draft.hashtags,
+    });
+    const effectiveDraft = ensured.changed
+      ? { ...draft, caption: ensured.caption, hashtags: ensured.hashtags }
+      : draft;
+    let save: Promise<boolean> | null = null;
+    if (ensured.changed) {
+      updateDraft(idea, { caption: ensured.caption, hashtags: ensured.hashtags });
+      save = request(`/api/admin/ideas/${idea.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          ...draftFromIdea(idea),
+          caption: ensured.caption,
+          hashtags: ensured.hashtags,
+        }),
+      }).then(() => true).catch(() => false);
+    }
+    return { draft: effectiveDraft, text: ensured.fullText, changed: ensured.changed, save };
+  }
+
+  async function captionSaveNote(prepared: ReturnType<typeof prepareCaption>): Promise<string> {
+    if (!prepared.changed || !prepared.save) return "";
+    return await prepared.save
+      ? " Legenda antiga padronizada e salva."
+      : " Legenda padronizada para este envio, mas não consegui salvar a nova versão.";
+  }
+
   async function shareArt(idea: ContentIdea, draft: IdeaDraft) {
-    const input = artInput(idea, draft);
-    const text = captionForCopy(draft.caption, draft.hashtags);
+    const prepared = prepareCaption(idea, draft);
+    const input = artInput(idea, prepared.draft);
+    const text = prepared.text;
     setBusy(`${idea.id}:share`);
     say(idea, "");
     try {
       const blob = await renderContentArt(input);
-      const file = new File([blob], contentArtFileName(input), { type: "image/png" });
+      const file = new File([blob], contentArtFileName(input), { type: blob.type || "image/jpeg" });
       if (navigator.share && navigator.canShare?.({ files: [file] })) {
-        await navigator.share({ title: draft.title, text, files: [file] });
-        say(idea, "Arte enviada para o compartilhamento. Escolha Instagram ou WhatsApp e publique por lá.");
+        await navigator.share({ title: prepared.draft.title, text, files: [file] });
+        say(idea, `Arte enviada para o compartilhamento. Escolha Instagram ou WhatsApp e publique por lá.${await captionSaveNote(prepared)}`);
         setSharedPromptId(idea.id);
         return;
       }
       downloadBlob(blob, file.name);
       const copied = await copyText(text);
+      const note = await captionSaveNote(prepared);
       say(idea, copied
-        ? "Este navegador não compartilha arquivo direto: baixei a arte e copiei a legenda. É só anexar a imagem no Instagram ou WhatsApp e colar a legenda."
-        : "Este navegador não compartilha arquivo direto: baixei a arte. Copie a legenda pelo botão abaixo e anexe a imagem onde for publicar.");
+        ? `Este navegador não compartilha arquivo direto: baixei a arte e copiei a legenda padronizada. É só anexar a imagem no Instagram ou WhatsApp e colar a legenda.${note}`
+        : `Este navegador não compartilha arquivo direto: baixei a arte. Copie a legenda pelo botão abaixo e anexe a imagem onde for publicar.${note}`);
       setSharedPromptId(idea.id);
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") {
@@ -212,7 +252,8 @@ export function ContentTab({ data, run, request, onOpenPhoto }: {
       const blob = await renderContentArt(input);
       downloadBlob(blob, contentArtFileName(input));
       const format = contentFormat(draft.format);
-      say(idea, `Imagem baixada em ${format.width}×${format.height}. Anexe no ${format.channel} para publicar.`);
+      const layout = contentArtLayout(draft.format);
+      say(idea, `Imagem baixada em alta qualidade (${layout.exportWidth}×${layout.exportHeight}). Anexe no ${format.channel} para publicar.`);
       setSharedPromptId(idea.id);
     } catch (error) {
       say(idea, error instanceof Error ? error.message : "Não foi possível baixar a arte.");
@@ -222,14 +263,19 @@ export function ContentTab({ data, run, request, onOpenPhoto }: {
   }
 
   async function copyCaption(idea: ContentIdea, draft: IdeaDraft) {
-    const copied = await copyText(captionForCopy(draft.caption, draft.hashtags));
-    say(idea, copied ? "Legenda padronizada copiada." : "Não consegui copiar automaticamente. Abra a legenda abaixo e copie manualmente.");
+    const prepared = prepareCaption(idea, draft);
+    const copied = await copyText(prepared.text);
+    const note = await captionSaveNote(prepared);
+    say(idea, copied
+      ? `Legenda padronizada copiada.${note}`
+      : `Não consegui copiar automaticamente. Abra a legenda abaixo e copie manualmente.${note}`);
   }
 
   async function copyPhotoAndCaption(idea: ContentIdea, draft: IdeaDraft) {
     const product = linkedProduct(idea, draft);
     const photoUrl = product?.photoUrl || idea.photoUrl;
-    const text = captionForCopy(draft.caption, draft.hashtags);
+    const prepared = prepareCaption(idea, draft);
+    const text = prepared.text;
     setBusy(`${idea.id}:copy-photo`);
     try {
       if (photoUrl && navigator.share) {
@@ -238,21 +284,25 @@ export function ContentTab({ data, run, request, onOpenPhoto }: {
         const blob = await response.blob();
         const file = new File([blob], "cantinho-monteiro-foto.jpg", { type: blob.type || "image/jpeg" });
         if (navigator.canShare?.({ files: [file] })) {
-          await navigator.share({ title: draft.title, text, files: [file] });
-          say(idea, "Foto original e legenda enviadas para compartilhamento.");
+          await navigator.share({ title: prepared.draft.title, text, files: [file] });
+          say(idea, `Foto original e legenda padronizada enviadas para compartilhamento.${await captionSaveNote(prepared)}`);
           return;
         }
       }
       const copied = await copyText(text);
+      const note = await captionSaveNote(prepared);
       say(idea, copied
-        ? "Legenda copiada. Para levar a foto junto, use Compartilhar arte ou Baixar imagem."
-        : "Não consegui copiar automaticamente neste navegador.");
+        ? `Legenda padronizada copiada. Para levar a foto junto, use Compartilhar arte ou Baixar imagem.${note}`
+        : `Não consegui copiar automaticamente neste navegador.${note}`);
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") {
         say(idea, "Compartilhamento cancelado.");
       } else {
         const copied = await copyText(text);
-        say(idea, copied ? "Legenda copiada. A foto pode ir pelo Compartilhar arte." : "Não consegui copiar neste navegador.");
+        const note = await captionSaveNote(prepared);
+        say(idea, copied
+          ? `Legenda padronizada copiada. A foto pode ir pelo Compartilhar arte.${note}`
+          : `Não consegui copiar neste navegador.${note}`);
       }
     } finally {
       setBusy(null);
@@ -260,9 +310,12 @@ export function ContentTab({ data, run, request, onOpenPhoto }: {
   }
 
   function openWhatsApp(idea: ContentIdea, draft: IdeaDraft) {
-    const text = captionForCopy(draft.caption, draft.hashtags);
-    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, "_blank", "noreferrer");
-    say(idea, "WhatsApp aberto com a legenda pronta. A arte precisa ser anexada pelo Compartilhar arte ou Baixar imagem, porque o link não anexa imagem sozinho.");
+    const prepared = prepareCaption(idea, draft);
+    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(prepared.text)}`, "_blank", "noreferrer");
+    say(idea, "WhatsApp aberto com a legenda padronizada. A arte precisa ser anexada pelo Compartilhar arte ou Baixar imagem, porque o link não anexa imagem sozinho.");
+    void captionSaveNote(prepared).then((note) => {
+      if (note) say(idea, `WhatsApp aberto com a legenda padronizada.${note} A arte precisa ser anexada pelo Compartilhar arte ou Baixar imagem.`);
+    });
   }
 
   function standardize(idea: ContentIdea, draft: IdeaDraft) {
@@ -357,6 +410,13 @@ export function ContentTab({ data, run, request, onOpenPhoto }: {
           const format = contentFormat(draft.format);
           const expanded = expandedId === idea.id;
           const isBusy = busy?.startsWith(`${idea.id}:`);
+          const ensuredCaption = ensureStandardCaption({
+            store: data.store,
+            product,
+            title: draft.title,
+            caption: draft.caption,
+            hashtags: draft.hashtags,
+          });
 
           return (
             <article className="idea-card studio-card" key={idea.id}>
@@ -383,8 +443,8 @@ export function ContentTab({ data, run, request, onOpenPhoto }: {
                 onOpenPhoto={onOpenPhoto}
               />
               <p className="studio-preview-caption">
-                Prévia {format.label} · {format.width}×{format.height} ({format.ratioLabel})
-                {format.height / format.width > 1.5 ? " · áreas seguras marcadas" : ""}
+                Prévia {format.label} · exporta em alta qualidade {contentArtLayout(draft.format).exportWidth}×{contentArtLayout(draft.format).exportHeight}
+                {format.height / format.width > 1.5 ? " · áreas seguras respeitadas" : ""}
               </p>
 
               <div className="studio-step">
@@ -617,7 +677,10 @@ export function ContentTab({ data, run, request, onOpenPhoto }: {
 
                   <div>
                     <div className="description-label"><span>Legenda pronta</span></div>
-                    <RichTextPreview text={captionForCopy(draft.caption, draft.hashtags)} />
+                    <RichTextPreview text={ensuredCaption.fullText} />
+                    {ensuredCaption.changed && (
+                      <p className="studio-note">Legenda antiga detectada: ela será padronizada e salva ao compartilhar ou copiar.</p>
+                    )}
                   </div>
 
                   <div className="editor-actions">
@@ -651,8 +714,11 @@ export function ContentTab({ data, run, request, onOpenPhoto }: {
                   <summary>Ver legenda pronta</summary>
                   <RichTextPreview
                     className="caption-preview"
-                    text={captionForCopy(draft.caption, draft.hashtags)}
+                    text={ensuredCaption.fullText}
                   />
+                  {ensuredCaption.changed && (
+                    <p className="studio-note">Ao compartilhar ou copiar, esta legenda antiga é padronizada e salva automaticamente.</p>
+                  )}
                 </details>
               )}
             </article>
@@ -672,6 +738,7 @@ function StudioPreview({ idea, draft, product, store, onOpenPhoto }: {
 }) {
   const format = contentFormat(draft.format);
   const template = contentTemplate(draft.template);
+  const layout = contentArtLayout(draft.format);
   const photoUrl = product?.photoUrl || idea.photoUrl;
   const text = contentArtText({
     idea: { ...idea, ...draft, photoUrl },
@@ -679,10 +746,25 @@ function StudioPreview({ idea, draft, product, store, onOpenPhoto }: {
     store,
   });
   const tall = format.height / format.width > 1.5;
+  const square = format.height === format.width;
+  const panelStyle = {
+    height: `${(layout.panelHeight / layout.height) * 100}%`,
+    bottom: `${(layout.panelBottom / layout.height) * 100}%`,
+    left: `${(layout.panelInsetX / layout.width) * 100}%`,
+    right: `${(layout.panelInsetX / layout.width) * 100}%`,
+    background: `linear-gradient(145deg, ${template.panelAlt}, ${template.panel})`,
+    color: template.text,
+  };
+  const logoStyle = {
+    width: `${(layout.logoSize / layout.width) * 100}cqw`,
+    height: `${(layout.logoSize / layout.width) * 100}cqw`,
+    top: `${(layout.logoTop / layout.height) * 100}%`,
+    left: `${(layout.logoLeft / layout.width) * 100}%`,
+  };
 
   return (
     <div
-      className={`studio-preview ${tall ? "is-tall" : ""}`}
+      className={`studio-preview ${tall ? "is-tall" : ""} ${square ? "is-square" : ""}`}
       style={{
         aspectRatio: `${format.width} / ${format.height}`,
         background: `linear-gradient(160deg, ${template.panelAlt}, ${template.panel})`,
@@ -708,59 +790,66 @@ function StudioPreview({ idea, draft, product, store, onOpenPhoto }: {
             <small>Adicione uma foto ao produto para a arte ficar completa</small>
           </div>
         )}
-        <div className="studio-preview-brand" aria-hidden="true">
-          {store.logoUrl && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={store.logoUrl} alt="" />
-          )}
-          <span>
-            <strong>{store.name}</strong>
-            <small>{store.tagline || "cozinha afetiva"}</small>
-          </span>
-        </div>
-        <span className="studio-preview-seal" aria-hidden="true">feito sob encomenda</span>
-        {tall && <span className="studio-safe-guide top" aria-hidden="true">área segura</span>}
       </div>
 
-      <div className="studio-preview-panel">
-        <span className="studio-preview-rule" aria-hidden="true" />
+      {store.logoUrl && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img className="studio-preview-logo" src={store.logoUrl} alt="" style={logoStyle} />
+      )}
+
+      <div className="studio-preview-panel" style={panelStyle}>
+        <div className="studio-preview-topline">
+          <span
+            className="studio-preview-seal"
+            style={{ background: template.chip, color: template.chipText, borderColor: template.line }}
+          >
+            feito sob encomenda
+          </span>
+          {text.priceLabel && <span className="studio-preview-price">{text.priceLabel}</span>}
+        </div>
+
         <strong className="studio-preview-headline">{text.headline}</strong>
         <p className="studio-preview-description" style={{ color: template.mutedText }}>
           {text.description}
         </p>
-        {(text.sizeLabel || text.priceLabel) && (
-          <div className="studio-preview-chips">
-            {text.sizeLabel && (
-              <span style={{ background: template.chip, color: template.chipText, borderColor: template.line }}>
-                {text.sizeLabel}
-              </span>
-            )}
-            {text.priceLabel && (
-              <span style={{ background: template.chip, color: template.chipText, borderColor: template.line }}>
-                {text.priceLabel}
-              </span>
-            )}
-          </div>
-        )}
-        <div className="studio-preview-footer">
+
+        <div className="studio-preview-action">
+          {text.sizeLabel && (
+            <span
+              className="studio-preview-size"
+              style={{ background: template.chip, color: template.chipText, borderColor: template.line }}
+            >
+              {text.sizeLabel}
+            </span>
+          )}
           <span
             className="studio-preview-cta"
             style={{ background: template.accent, color: template.accentText }}
           >
-            {text.cta}
+            <strong>{text.cta}</strong>
+            {store.whatsappDisplay && <small>{store.whatsappDisplay}</small>}
           </span>
-          {store.whatsappDisplay && <strong className="studio-preview-phone">{store.whatsappDisplay}</strong>}
+        </div>
+
+        <div className="studio-preview-footer">
+          <span className="studio-preview-brandline">
+            {store.logoUrl && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={store.logoUrl} alt="" />
+            )}
+            <strong>{store.name}</strong>
+          </span>
           {store.slogan && (
             <small className="studio-preview-slogan" style={{ color: template.mutedText }}>
               “{store.slogan}”
             </small>
           )}
         </div>
-        {tall && <span className="studio-safe-guide bottom" aria-hidden="true">área segura</span>}
       </div>
     </div>
   );
 }
+
 
 function IdeaForm({ data, run, request, onDone }: {
   data: ContentStudioData;

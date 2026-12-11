@@ -13,13 +13,13 @@ import {
 } from "../scripts/vercel-build.mjs";
 import { runMigrations, splitSqlStatements } from "../scripts/_db.mjs";
 import { customerOrderMessage, paymentMessage, statusMessage, whatsappUrl } from "@/lib/messages";
-import { buildStandardCaption, captionForCopy, standardizeIdeaCaption } from "@/lib/captions";
+import { buildStandardCaption, captionForCopy, ensureStandardCaption, standardizeIdeaCaption } from "@/lib/captions";
 import { seedCatalog } from "@/lib/seed";
 import { ideaSchema, isValidBrazilianPhone, maskPhone, normalizePhone, orderPatchSchema, publicOrderSchema } from "@/lib/validation";
 import {
   CONTENT_FORMATS, CONTENT_TEMPLATES, WEEK_CONTENT_PLAN, contentFormat, contentTemplate,
 } from "@/lib/content-studio";
-import { contentArtFileName, contentArtText, wrapTextLines } from "@/lib/content-art";
+import { contentArtFileName, contentArtLayout, contentArtText, wrapTextLines } from "@/lib/content-art";
 import type { Order } from "@/lib/types";
 
 describe("telefone brasileiro", () => {
@@ -346,7 +346,7 @@ describe("legendas padronizadas e zoom de fotos", () => {
     }, product, catalog.store);
 
     expect(standard.caption).toContain("✨ Teste — feito sob encomenda");
-    expect(standard.caption).toContain("\n\nTeste.\n\n");
+    expect(standard.caption).not.toContain("\n\nTeste.\n\n");
     expect(standard.caption).toContain("• Tamanho: 1 pessoa");
     expect(standard.caption).toContain("• Valor: R$ 39,90");
     expect(standard.caption.match(/39,90/g)).toHaveLength(1);
@@ -368,7 +368,7 @@ describe("legendas padronizadas e zoom de fotos", () => {
     expect(generated.caption).toContain(catalog.products[0].name);
     expect(generated.caption).toContain("• Valor:");
     expect(generated.caption).toContain("📲 Encomendas pelo WhatsApp:");
-    expect(generated.caption).toContain("Teste.");
+    expect(generated.caption).not.toContain("Teste.");
 
     const edited = buildStandardCaption({
       store: catalog.store,
@@ -520,7 +520,7 @@ describe("estúdio de conteúdo Story/Post/WhatsApp", () => {
     expect(text.headline).toBe(product.name);
     expect(text.description).toBe("Receita da família, cobertura generosa.");
     expect(text.priceLabel).toContain("65,00");
-    expect(contentArtFileName(input)).toContain("1080x1920");
+    expect(contentArtFileName(input)).toContain("1620x2880.jpg");
   });
 
   it("quebra de texto da arte respeita largura e limite de linhas", () => {
@@ -544,10 +544,77 @@ describe("estúdio de conteúdo Story/Post/WhatsApp", () => {
     expect(studio).toContain("navigator.canShare");
     expect(studio).toContain("Marcar como publicado");
     expect(studio).not.toContain("publicar automaticamente");
-    expect(art).toContain("canvas.width = W");
+    expect(art).toContain("canvas.width = layout.exportWidth");
     expect(art).toContain("drawCover");
-    expect(art).toContain("image/png");
+    expect(art).toContain("image/jpeg");
+    expect(art).toContain("imageSmoothingQuality = \"high\"");
+    expect(studio).toContain("prepareCaption");
+    expect(studio).toContain("ensureStandardCaption");
   });
+  it("arte premium mantém foto dominante e logo discreto em todos os formatos", () => {
+    for (const format of CONTENT_FORMATS) {
+      const layout = contentArtLayout(format.id);
+      expect(layout.photoVisibleRatio).toBeGreaterThanOrEqual(0.68);
+      expect(layout.photoVisibleRatio).toBeLessThanOrEqual(0.78);
+      expect(layout.logoSize / layout.width).toBeLessThanOrEqual(0.075);
+      expect(layout.exportWidth).toBe(1620);
+      expect(layout.exportHeight).toBe(Math.round(format.height * 1.5));
+    }
+    const studio = readFileSync(new URL("../src/components/ContentStudio.tsx", import.meta.url), "utf8");
+    const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
+    expect(studio).toContain("studio-preview-logo");
+    expect(studio).not.toContain("studio-preview-brand\"");
+    expect(css).toContain("object-position: center 42%");
+    expect(css).toContain("studio-preview-panel");
+  });
+
+  it("legenda antiga do WhatsApp é padronizada e edição manual padronizada é preservada", () => {
+    const product = catalog.products[0];
+    const old = ensureStandardCaption({
+      store: catalog.store,
+      product,
+      title: `${product.name} para compartilhar`,
+      caption: "Bolo de Cenoura com Chocolate para compartilhar. Bolo de cenoura fofinho com cobertura de chocolate. 1 kg — serve 10 fatias. R$ 65,00. Trabalhamos somente mediante encomenda — peça pelo WhatsApp 11 96309-6822.",
+      hashtags: "#CantinhoMonteiro #ComidaCaseira #Encomendas #SaborCaseiro",
+    });
+    expect(old.changed).toBe(true);
+    expect(old.caption).toContain("✨ Bolo de Cenoura com Chocolate");
+    expect(old.caption).toContain("Bolo de cenoura fofinho com cobertura de chocolate.");
+    expect(old.caption).not.toContain("para compartilhar");
+    expect(old.caption).not.toContain("Teste.");
+    expect(old.caption.match(/65,00/g)).toHaveLength(1);
+    expect(old.caption.match(/96309-6822/g)).toHaveLength(1);
+    expect(old.fullText).toContain("— Selma | Cantinho Monteiro");
+
+    const manual = ensureStandardCaption({
+      store: catalog.store,
+      product,
+      title: product.name,
+      caption: "✨ Bolo de Cenoura com Chocolate\n\nReceita da família, cobertura generosa e cheirinho de casa.\n\n• Tamanho: 1 kg — serve 10 fatias\n• Valor: R$ 65,00\n\n📲 Encomendas pelo WhatsApp: 11 96309-6822\n\n“Sabor caseiro, com muito amor!”\n— Selma | Cantinho Monteiro",
+      hashtags: "#CantinhoMonteiro #ComidaCaseira #Encomendas #SaborCaseiro",
+    });
+    expect(manual.changed).toBe(false);
+    expect(manual.caption).toContain("Receita da família, cobertura generosa e cheirinho de casa.");
+  });
+
+  it("descrição da arte remove Teste mesmo vindo do produto", () => {
+    const product = catalog.products[0];
+    const text = contentArtText({
+      idea: {
+        title: product.name,
+        caption: "Bolo de Cenoura com Chocolate para compartilhar. Bolo de cenoura fofinho com cobertura de chocolate. Teste.",
+        format: "mensagem-whatsapp",
+        template: "destaque-terracota",
+        headline: "",
+        cta: "Encomende pelo WhatsApp",
+        photoUrl: product.photoUrl,
+      },
+      product,
+      store: catalog.store,
+    });
+    expect(text.description).toBe("Bolo de cenoura fofinho com cobertura de chocolate.");
+  });
+
 });
 
 describe("splitter de migrations (Neon)", () => {
