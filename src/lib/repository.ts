@@ -8,8 +8,9 @@ import {
   OrderImportFormatError,
   type OrderImportResult,
 } from "./order-transfer.mjs";
-import { addDays, dateInSaoPaulo, formatBRL, parseDateTimeInput, slugify, todayInSaoPaulo } from "./format";
+import { addDays, dateInSaoPaulo, parseDateTimeInput, slugify, todayInSaoPaulo } from "./format";
 import { normalizePhone } from "./validation";
+import { buildStandardCaption } from "./captions";
 import type {
   Catalog, Category, ContentIdea, Member, Order, Product, Role, Store,
 } from "./types";
@@ -689,8 +690,10 @@ export async function deleteIdea(context: AuthorizedContext, ideaId: string) {
 export async function generateWeekIdeas(context: AuthorizedContext) {
   const sql = getSql();
   const products = await sql`
-    SELECT * FROM products WHERE store_id = ${context.store.id} AND active = true AND deleted_at IS NULL
-    ORDER BY sort_order, name LIMIT 7` as Row[];
+    SELECT p.*, c.name AS category_name
+    FROM products p JOIN categories c ON c.id = p.category_id
+    WHERE p.store_id = ${context.store.id} AND p.active = true AND p.deleted_at IS NULL
+    ORDER BY p.sort_order, p.name LIMIT 7` as Row[];
   if (!products.length) throw new AppError("Cadastre produtos ativos antes de gerar conteúdo.", 400, "no_products");
   const today = todayInSaoPaulo();
   const themes = [
@@ -706,11 +709,16 @@ export async function generateWeekIdeas(context: AuthorizedContext) {
       SELECT id FROM content_ideas WHERE store_id = ${context.store.id}
         AND scheduled_for = ${scheduledFor} AND title = ${title} AND deleted_at IS NULL LIMIT 1` as Row[];
     if (existing[0]) continue;
-    const caption = `${text(product.name)} ${themes[index]}. ${text(product.description).replace(/\s*Teste\.$/, "")} ${product.size_label ? `${text(product.size_label)}. ` : ""}${formatBRL(number(product.price_cents))}. Trabalhamos somente mediante encomenda — peça pelo WhatsApp ${context.store.whatsappDisplay}.`;
+    const standard = buildStandardCaption({
+      store: context.store,
+      product: mapProduct(product),
+      title,
+      theme: themes[index],
+    });
     await sql`
       INSERT INTO content_ideas (store_id, product_id, title, caption, hashtags, status, scheduled_for)
-      VALUES (${context.store.id}, ${product.id}, ${title}, ${caption},
-              ${"#CantinhoMonteiro #ComidaCaseira #Encomendas #SaborCaseiro"}, 'agendado', ${scheduledFor})`;
+      VALUES (${context.store.id}, ${product.id}, ${title}, ${standard.caption},
+              ${standard.hashtags}, 'agendado', ${scheduledFor})`;
     created += 1;
   }
   await audit(context, "content.generate_week", "content_idea", null, { created });
