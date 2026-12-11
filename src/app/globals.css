@@ -176,6 +176,20 @@ h3 { margin: 0 0 .5rem; }
 .auth-card img { width: 112px; height: 112px; border-radius: 50%; object-fit: cover; border: 3px solid white; outline: 2px solid var(--gold); }
 .auth-card form { text-align: left; display: grid; gap: .9rem; margin-top: 1rem; }
 .link-row { display: flex; justify-content: center; gap: .5rem; flex-wrap: wrap; margin-top: .8rem; }
+.order-schedule-summary { margin: .35rem 0 0; line-height: 1.5; }
+.schedule-editor {
+  margin-top: 1rem; padding: 1rem; border: 1px solid var(--line);
+  border-radius: 16px; background: #fffaf0;
+}
+.schedule-editor-head { display: grid; gap: .2rem; margin-bottom: .8rem; }
+.schedule-editor-head span { color: var(--muted); font-size: .9rem; }
+.schedule-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; }
+.schedule-address { grid-column: 1 / -1; }
+.actual-delivery-editor {
+  display: flex; align-items: end; gap: .8rem; flex-wrap: wrap;
+  margin-top: 1rem; padding-top: 1rem; border-top: 1px dashed var(--line);
+}
+.actual-delivery-editor .field { flex: 1 1 260px; }
 pre.message-preview {
   white-space: pre-wrap; font-family: inherit; background: #e9f5df; border-radius: 16px;
   padding: 1rem; line-height: 1.45;
@@ -191,7 +205,7 @@ pre.message-preview {
   .hero { padding-top: 2.2rem; }
   .product-grid { grid-template-columns: 1fr; }
   .product-photo img, .product-placeholder { height: 230px; }
-  .form-grid { grid-template-columns: 1fr; }
+  .form-grid, .schedule-grid { grid-template-columns: 1fr; }
   .category-nav { top: 64px; }
   .stats-grid { grid-template-columns: 1fr 1fr; }
   .topbar .btn-secondary { padding: .55rem .75rem; }

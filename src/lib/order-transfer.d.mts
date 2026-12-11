@@ -24,6 +24,8 @@ export interface NormalizedImportOrder {
   notes: string;
   totalCents: number;
   createdAt: string | null;
+  deliveredAt: string | null;
+  statusChangedAt: string | null;
   updatedAt: string | null;
   items: Array<{
     productId: string | null;

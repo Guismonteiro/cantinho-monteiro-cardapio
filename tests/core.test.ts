@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { isBootstrapAdmin } from "@/lib/bootstrap";
-import { formatBRL, slugify } from "@/lib/format";
+import { dateTimeLocalInSaoPaulo, formatBRL, formatDateTimeBR, parseDateTimeInput, slugify } from "@/lib/format";
 import {
   importOrdersWithSql,
   OrderImportFormatError,
@@ -11,9 +11,9 @@ import {
   databasePreparationSkipReason,
   shouldPrepareDatabase,
 } from "../scripts/vercel-build.mjs";
-import { paymentMessage, statusMessage, whatsappUrl } from "@/lib/messages";
+import { customerOrderMessage, paymentMessage, statusMessage, whatsappUrl } from "@/lib/messages";
 import { seedCatalog } from "@/lib/seed";
-import { isValidBrazilianPhone, maskPhone, normalizePhone, publicOrderSchema } from "@/lib/validation";
+import { isValidBrazilianPhone, maskPhone, normalizePhone, orderPatchSchema, publicOrderSchema } from "@/lib/validation";
 import type { Order } from "@/lib/types";
 
 describe("telefone brasileiro", () => {
@@ -48,29 +48,116 @@ describe("pedido público", () => {
 });
 
 describe("mensagens e seed", () => {
-  it("mantém produtos de teste e mensagens profissionais sem chave Pix inventada", () => {
-    const catalog = seedCatalog();
+  const catalog = seedCatalog();
+  const baseOrder: Order = {
+    id: "order-1", customerName: "Renata Carlos", customerPhone: "11987654321",
+    channel: "cardapio", status: "confirmado", paymentStatus: "pendente",
+    deliveryType: "retirada", deliveryDate: "2026-12-12", deliveryTime: "12:00",
+    address: "", notes: "", totalCents: 8500, createdAt: "2026-12-11T00:00:00Z",
+    deliveredAt: null, statusChangedAt: null,
+    items: [{
+      id: "item-1", productId: null, name: "Strogonoff de Frango", sizeLabel: "Travessa",
+      quantity: 1, unitPriceCents: 8500, lineTotalCents: 8500,
+    }],
+  };
+
+  it("mantém produtos de teste e pedido da cliente direto, sem blocos repetidos", () => {
     expect(catalog.products).toHaveLength(9);
     expect(catalog.products.every((p) => p.description.endsWith("Teste."))).toBe(true);
     expect(catalog.store.whatsappPhone).toBe("5511963096822");
 
-    const order: Order = {
-      id: "order-1", customerName: "Renata Carlos", customerPhone: "11987654321",
-      channel: "cardapio", status: "confirmado", paymentStatus: "pendente",
-      deliveryType: "retirada", deliveryDate: "2026-12-20", deliveryTime: "12:00",
-      address: "", notes: "", totalCents: 8500, createdAt: "2026-12-11T00:00:00Z",
-      items: [{
-        id: "item-1", productId: null, name: "Strogonoff de Frango", sizeLabel: "Travessa",
-        quantity: 1, unitPriceCents: 8500, lineTotalCents: 8500,
-      }],
-    };
-    const status = statusMessage(order, catalog.store);
-    expect(status).toContain("*Seu pedido está confirmado!*");
-    expect(status).toContain(`*Total: ${formatBRL(8500)}*`);
-    expect(status).toContain("Se precisar da chave Pix, é só pedir.");
-    expect(paymentMessage(order, catalog.store)).toContain("sem pressa");
+    const message = customerOrderMessage({ ...baseOrder, notes: "Pouco sal, por favor." }, catalog.store);
+    expect(message).toContain("Quero fazer uma encomenda:");
+    expect(message).toContain("1× Strogonoff de Frango");
+    expect(message).toContain(`Total: *${formatBRL(8500)}*`);
+    expect(message).toContain("retirada programada");
+    expect(message).toContain("Observações: Pouco sal, por favor.");
+    expect(message).not.toContain("🧾");
+    expect(message).not.toContain("Pagamento via Pix");
     expect(whatsappUrl("11987654321", "Olá")).toContain("https://wa.me/5511987654321");
     expect(slugify("Bolo de Fubá com Goiabada")).toBe("bolo-de-fuba-com-goiabada");
+  });
+
+  it("varia o texto por status e só repete o necessário", () => {
+    const messages = (["recebido", "confirmado", "preparando", "pronto", "cancelado"] as const)
+      .map((status) => statusMessage({ ...baseOrder, status }, catalog.store));
+    expect(new Set(messages).size).toBe(messages.length);
+
+    const confirmadoPago = statusMessage(
+      { ...baseOrder, status: "confirmado", paymentStatus: "pago" }, catalog.store,
+    );
+    expect(confirmadoPago).toContain("pagamento já está certinho");
+    expect(confirmadoPago).not.toContain("chave Pix");
+    expect(confirmadoPago).not.toContain("Strogonoff");
+
+    const preparando = statusMessage(
+      { ...baseOrder, status: "preparando", paymentStatus: "pendente" }, catalog.store,
+    );
+    expect(preparando).toContain("Comecei a preparar");
+    expect(preparando).not.toContain("Strogonoff");
+    expect(preparando).not.toContain(formatBRL(8500));
+    expect(preparando).not.toContain("Pix");
+
+    const prontoPago = statusMessage(
+      { ...baseOrder, status: "pronto", paymentStatus: "pago" }, catalog.store,
+    );
+    expect(prontoPago).toContain("pronto para retirada");
+    expect(prontoPago).not.toContain("Strogonoff");
+    expect(prontoPago).not.toContain(formatBRL(8500));
+    expect(prontoPago).not.toContain("Pix");
+
+    const prontoPendente = statusMessage(
+      { ...baseOrder, status: "pronto", paymentStatus: "pendente" }, catalog.store,
+    );
+    expect(prontoPendente).toContain("se precisar da chave Pix, é só pedir");
+
+    const canceladoPago = statusMessage(
+      { ...baseOrder, status: "cancelado", paymentStatus: "pago" }, catalog.store,
+    );
+    expect(canceladoPago).toContain("combinarmos a devolução");
+    expect(canceladoPago).not.toContain("Strogonoff");
+  });
+
+  it("entregue usa data/hora reais, não a programada", () => {
+    const entregue = statusMessage({
+      ...baseOrder,
+      status: "entregue",
+      paymentStatus: "pago",
+      deliveryDate: "2026-12-12",
+      deliveryTime: "12:00",
+      deliveredAt: "2026-12-11T18:30:00.000Z", // 15:30 em São Paulo
+    }, catalog.store);
+    expect(entregue).toContain(formatDateTimeBR("2026-12-11T18:30:00.000Z"));
+    expect(entregue).toContain("15:30");
+    expect(entregue).not.toContain("12 de dez");
+    expect(entregue).not.toContain("Strogonoff");
+    expect(entregue).not.toContain("Pix");
+
+    const entreguePendente = statusMessage({
+      ...baseOrder, status: "entregue", paymentStatus: "pendente",
+      deliveredAt: "2026-12-11T18:30:00.000Z",
+    }, catalog.store);
+    expect(entreguePendente).toContain("Só ficou pendente");
+    expect(entreguePendente).toContain("chave Pix");
+  });
+
+  it("lembrete de pagamento é curto e referencia só o necessário", () => {
+    const reminder = paymentMessage(baseOrder, catalog.store);
+    expect(reminder).toContain(formatBRL(8500));
+    expect(reminder).toContain("Sem pressa");
+    expect(reminder).toContain("chave Pix");
+    expect(reminder).not.toContain("Strogonoff");
+    expect(reminder.length).toBeLessThan(320);
+  });
+
+  it("converte datetime-local como horário de São Paulo", () => {
+    expect(parseDateTimeInput("2026-12-11T15:30")).toBe("2026-12-11T18:30:00.000Z");
+    expect(parseDateTimeInput("2026-12-11T18:30:00.000Z")).toBe("2026-12-11T18:30:00.000Z");
+    expect(parseDateTimeInput("2026-02-30T15:30")).toBeNull();
+    expect(dateTimeLocalInSaoPaulo("2026-12-11T18:30:00.000Z")).toBe("2026-12-11T15:30");
+    expect(orderPatchSchema.safeParse({ deliveredAt: "2026-12-11T15:30" }).success).toBe(true);
+    expect(orderPatchSchema.safeParse({ deliveryDate: "2026-02-30" }).success).toBe(false);
+    expect(orderPatchSchema.safeParse({ deliveryTime: "25:00" }).success).toBe(false);
   });
 });
 
@@ -115,6 +202,8 @@ describe("importação e exportação de pedidos", () => {
           deliveryDate: "2026-12-20",
           deliveryTime: "12:00",
           deliveryType: "retirada",
+          deliveredAt: "2026-12-11T15:30",
+          statusChangedAt: "2026-12-11T18:30:00.000Z",
           totalCents: 6500,
           items: [{ name: "Bolo Teste", quantity: 1, unitPriceCents: 6500 }],
         },
@@ -135,6 +224,9 @@ describe("importação e exportação de pedidos", () => {
     expect(parsed.orders[0].customerPhone).toBe("11987654321");
     expect(parsed.orders[1].sourceExternalId).toBe("externo-2.json");
     expect(parsed.orders[1].totalCents).toBe(2000);
+    expect(parsed.orders[0].deliveredAt).toBe("2026-12-11T18:30:00.000Z");
+    expect(parsed.orders[0].statusChangedAt).toBe("2026-12-11T18:30:00.000Z");
+    expect(parsed.orders[1].deliveredAt).toBeNull();
   });
 
   it("retorna erros por pedido sem descartar os válidos", () => {

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { authClient } from "@/lib/auth-client";
-import { addDays, formatBRL, formatDateBR, todayInSaoPaulo } from "@/lib/format";
+import { addDays, dateTimeLocalInSaoPaulo, formatBRL, formatDateBR, formatDateTimeBR, todayInSaoPaulo } from "@/lib/format";
 import { paymentMessage, statusMessage, whatsappUrl } from "@/lib/messages";
 import { maskPhone } from "@/lib/validation";
 import type { Category, ContentIdea, Member, Order, Product, Role, Store } from "@/lib/types";
@@ -258,10 +258,15 @@ function OrdersTab({ data, run }: { data: AdminData; run: (action: () => Promise
     return matchesStatus && haystack.includes(search.toLowerCase());
   });
 
-  async function patch(order: Order, patch: Partial<Pick<Order, "status" | "paymentStatus">>) {
+  async function patch(
+    order: Order,
+    patch: Partial<Pick<Order, "status" | "paymentStatus" | "deliveryDate" | "deliveryTime" | "deliveryType" | "address">>
+      & { deliveredAt?: string | null },
+    success = "Pedido atualizado.",
+  ) {
     await run(async () => {
       await api(`/api/admin/orders/${order.id}`, { method: "PATCH", body: JSON.stringify(patch) });
-    }, "Pedido atualizado.");
+    }, success);
   }
 
   return (
@@ -292,7 +297,13 @@ function OrdersTab({ data, run }: { data: AdminData; run: (action: () => Promise
               <div>
                 <h3>{order.customerName}</h3>
                 <p className="muted">
-                  {order.customerPhone ? maskPhone(order.customerPhone) : "Sem WhatsApp"} · {order.channel} · {order.deliveryType} em {formatDateBR(order.deliveryDate)}{order.deliveryTime ? ` às ${order.deliveryTime}` : ""}
+                  {order.customerPhone ? maskPhone(order.customerPhone) : "Sem WhatsApp"} · {order.channel}
+                </p>
+                <p className="order-schedule-summary">
+                  <strong>Programado:</strong> {order.deliveryType} em {formatDateBR(order.deliveryDate)}{order.deliveryTime ? ` às ${order.deliveryTime}` : ""}
+                  {order.status === "entregue" && order.deliveredAt && (
+                    <><br /><strong>Entregue em:</strong> {formatDateTimeBR(order.deliveredAt)}</>
+                  )}
                 </p>
               </div>
               <div>
@@ -309,6 +320,7 @@ function OrdersTab({ data, run }: { data: AdminData; run: (action: () => Promise
             <div className="total-line"><span>Total</span><span>{formatBRL(order.totalCents)}</span></div>
             {order.address && <p><strong>Endereço:</strong> {order.address}</p>}
             {order.notes && <p><strong>Observações:</strong> {order.notes}</p>}
+            <OrderScheduleEditor key={`${order.id}-${order.status}-${order.deliveryDate}-${order.deliveryTime}-${order.deliveryType}-${order.address}-${order.deliveredAt || ""}`} order={order} patch={patch} />
             <div className="actions">
               <select value={order.status} aria-label="Status do pedido"
                 onChange={(e) => void patch(order, { status: e.target.value as Order["status"] })}>
@@ -338,6 +350,84 @@ function OrdersTab({ data, run }: { data: AdminData; run: (action: () => Promise
         ))}
       </div>
     </section>
+  );
+}
+
+function OrderScheduleEditor({ order, patch }: {
+  order: Order;
+  patch: (
+    order: Order,
+    patch: Partial<Pick<Order, "status" | "paymentStatus" | "deliveryDate" | "deliveryTime" | "deliveryType" | "address">>
+      & { deliveredAt?: string | null },
+    success?: string,
+  ) => Promise<void>;
+}) {
+  const [deliveryDate, setDeliveryDate] = useState(order.deliveryDate);
+  const [deliveryTime, setDeliveryTime] = useState(order.deliveryTime);
+  const [deliveryType, setDeliveryType] = useState<Order["deliveryType"]>(order.deliveryType);
+  const [address, setAddress] = useState(order.address);
+  const [deliveredAt, setDeliveredAt] = useState(dateTimeLocalInSaoPaulo(order.deliveredAt));
+
+  const scheduleChanged = deliveryDate !== order.deliveryDate
+    || deliveryTime !== order.deliveryTime
+    || deliveryType !== order.deliveryType
+    || address !== order.address;
+  const actualChanged = deliveredAt !== dateTimeLocalInSaoPaulo(order.deliveredAt);
+  const scheduleInvalid = !deliveryDate || (deliveryType === "entrega" && address.trim().length < 8);
+
+  return (
+    <div className="schedule-editor">
+      <div className="schedule-editor-head">
+        <strong>Data e horário</strong>
+        <span>Programado é a previsão; entregue em é o que aconteceu de verdade.</span>
+      </div>
+      <div className="schedule-grid">
+        <div className="field">
+          <label htmlFor={`scheduled-date-${order.id}`}>Data programada</label>
+          <input id={`scheduled-date-${order.id}`} type="date" value={deliveryDate}
+            onChange={(e) => setDeliveryDate(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor={`scheduled-time-${order.id}`}>Horário programado</label>
+          <input id={`scheduled-time-${order.id}`} type="time" value={deliveryTime}
+            onChange={(e) => setDeliveryTime(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor={`delivery-type-${order.id}`}>Tipo</label>
+          <select id={`delivery-type-${order.id}`} value={deliveryType}
+            onChange={(e) => setDeliveryType(e.target.value as Order["deliveryType"])}>
+            <option value="retirada">Retirada</option>
+            <option value="entrega">Entrega</option>
+          </select>
+        </div>
+        {deliveryType === "entrega" && (
+          <div className="field schedule-address">
+            <label htmlFor={`delivery-address-${order.id}`}>Endereço</label>
+            <input id={`delivery-address-${order.id}`} value={address}
+              onChange={(e) => setAddress(e.target.value)} placeholder="Endereço completo" />
+          </div>
+        )}
+      </div>
+      <div className="actions">
+        <button className="btn-secondary" type="button" disabled={!scheduleChanged || scheduleInvalid}
+          onClick={() => void patch(order, { deliveryDate, deliveryTime, deliveryType, address }, "Programação atualizada.")}>
+          Salvar programação
+        </button>
+      </div>
+      {order.status === "entregue" && (
+        <div className="actual-delivery-editor">
+          <div className="field">
+            <label htmlFor={`delivered-at-${order.id}`}>Entregue em (data e hora reais)</label>
+            <input id={`delivered-at-${order.id}`} type="datetime-local" value={deliveredAt}
+              onChange={(e) => setDeliveredAt(e.target.value)} />
+          </div>
+          <button className="btn-secondary" type="button" disabled={!actualChanged || !deliveredAt}
+            onClick={() => void patch(order, { deliveredAt }, "Data real da entrega atualizada.")}>
+            Salvar entrega real
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 

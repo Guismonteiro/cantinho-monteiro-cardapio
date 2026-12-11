@@ -130,13 +130,13 @@ A importação é idempotente por `source_external_id` (e também reconhece o `i
 
 ## Operação
 
-- **Pedidos:** busca, filtro por status, lembretes de hoje/amanhã/atrasados/pagamentos, novo pedido manual, mudança de status/pagamento e mensagens WhatsApp prontas.
+- **Pedidos:** busca, filtro por status, lembretes de hoje/amanhã/atrasados/pagamentos, novo pedido manual, mudança de status/pagamento, edição da data/horário programados e da data/hora reais da entrega, e mensagens WhatsApp prontas.
 - **Cardápio:** CRUD de produtos, ativar/desativar, foto por upload ou URL.
 - **Finanças:** receita entregue da semana/mês, pendências, ticket médio e itens mais pedidos.
 - **Conteúdo:** ideias CRUD, geração de semana a partir de produtos ativos e copiar/compartilhar foto + legenda quando o navegador permite.
 - **Loja e equipe:** configurações, links público/gestão, membros/papéis e, para owner/admin, backup/importação de pedidos em JSON.
 
-Mensagens de status/pagamento abrem o WhatsApp com texto pronto; uma pessoa ainda toca em enviar. Não há chave Pix cadastrada no código e nenhuma deve ser inventada. Quando a chave real for definida, ela deve entrar como configuração da loja/mensagens com cuidado de privacidade, especialmente se for CPF.
+Mensagens de status/pagamento são curtas e específicas para cada momento, sem repetir itens, total e pagamento quando não são necessários. A mensagem de entregue usa `delivered_at` (data/hora reais, editáveis na gestão), nunca a data programada quando a entrega foi antecipada ou atrasada. As mensagens abrem o WhatsApp com texto pronto; uma pessoa ainda toca em enviar. Não há chave Pix cadastrada no código e nenhuma deve ser inventada. Quando a chave real for definida, ela deve entrar como configuração da loja/mensagens com cuidado de privacidade, especialmente se for CPF.
 
 ## Backup e exportação
 

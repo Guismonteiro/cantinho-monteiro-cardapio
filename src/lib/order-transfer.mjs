@@ -79,10 +79,31 @@ function validDate(value) {
 function optionalDateTime(record, keys, label) {
   const value = firstValue(record, keys);
   if (value === undefined) return null;
-  if (typeof value !== "string" || Number.isNaN(Date.parse(value))) {
+  if (typeof value !== "string") {
     throw new Error(`${label} deve ser uma data/hora válida.`);
   }
-  return new Date(value).toISOString();
+  const text = value.trim();
+  const local = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(text);
+  let parsed;
+  if (local) {
+    const [, year, month, day, hour, minute, second = "00"] = local;
+    const check = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second)));
+    if (
+      check.getUTCFullYear() !== Number(year) || check.getUTCMonth() !== Number(month) - 1
+      || check.getUTCDate() !== Number(day) || check.getUTCHours() !== Number(hour)
+      || check.getUTCMinutes() !== Number(minute)
+    ) throw new Error(`${label} deve ser uma data/hora válida.`);
+    // Sem fuso no arquivo = horário de São Paulo exibido na gestão.
+    parsed = new Date(`${text}${second === "00" && text.length === 16 ? ":00" : ""}-03:00`);
+  } else if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)) {
+    parsed = new Date(text);
+  } else {
+    throw new Error(`${label} deve ser uma data/hora válida.`);
+  }
+  if (Number.isNaN(parsed.getTime())) {
+    throw new Error(`${label} deve ser uma data/hora válida.`);
+  }
+  return parsed.toISOString();
 }
 
 function normalizeItem(raw, index) {
@@ -226,6 +247,8 @@ function normalizeOrder(raw) {
     notes,
     totalCents,
     createdAt: optionalDateTime(raw, ["createdAt", "created_at"], "Data de criação"),
+    deliveredAt: optionalDateTime(raw, ["deliveredAt", "delivered_at"], "Data/hora real da entrega"),
+    statusChangedAt: optionalDateTime(raw, ["statusChangedAt", "status_changed_at"], "Data da mudança de status"),
     updatedAt: optionalDateTime(raw, ["updatedAt", "updated_at"], "Data de atualização"),
     items,
   };
@@ -307,10 +330,11 @@ export async function importOrdersWithSql(sql, storeId, payload) {
            INSERT INTO orders (
              store_id, customer_name, customer_phone, channel, status, payment_status,
              delivery_type, delivery_date, delivery_time, address, notes, total_cents,
-             source_external_id, created_at, updated_at
+             source_external_id, created_at, updated_at, delivered_at, status_changed_at
            )
            SELECT $1, $2, $3, $4, $5, $6, $7, $8::date, $9, $10, $11, $12, $13,
-                  COALESCE($14::timestamptz, now()), COALESCE($15::timestamptz, now())
+                  COALESCE($14::timestamptz, now()), COALESCE($15::timestamptz, now()),
+                  $16::timestamptz, $17::timestamptz
            WHERE NOT EXISTS (
              SELECT 1 FROM orders existing
              WHERE existing.store_id = $1
@@ -327,7 +351,7 @@ export async function importOrdersWithSql(sql, storeId, payload) {
            SELECT item.id, new_order.id, item.product_id, item.name, item.size_label,
                   item.quantity, item.unit_price_cents, item.line_total_cents
            FROM new_order
-           CROSS JOIN jsonb_to_recordset($16::jsonb) AS item(
+           CROSS JOIN jsonb_to_recordset($18::jsonb) AS item(
              id uuid, product_id uuid, name text, size_label text,
              quantity integer, unit_price_cents integer, line_total_cents integer
            )
@@ -350,6 +374,8 @@ export async function importOrdersWithSql(sql, storeId, payload) {
           order.sourceExternalId,
           order.createdAt,
           order.updatedAt,
+          order.deliveredAt,
+          order.statusChangedAt,
           JSON.stringify(items),
         ],
       );
