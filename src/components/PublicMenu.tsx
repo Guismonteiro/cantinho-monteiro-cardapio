@@ -3,7 +3,12 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { formatBRL, formatDateBR, todayInSaoPaulo } from "@/lib/format";
 import { isValidBrazilianPhone, maskPhone } from "@/lib/validation";
-import type { Catalog, Order, Product } from "@/lib/types";
+import type { Catalog, Order } from "@/lib/types";
+import {
+  PhotoLightbox,
+  ZoomablePhoto,
+  type LightboxPhoto,
+} from "@/components/PhotoLightbox";
 
 interface Confirmation {
   order: Order;
@@ -18,7 +23,7 @@ const timeOptions = Array.from({ length: 25 }, (_, index) => {
 export default function PublicMenu({ catalog }: { catalog: Catalog }) {
   const { store, categories, products } = catalog;
   const [cart, setCart] = useState<Record<string, number>>({});
-  const [lightbox, setLightbox] = useState<Product | null>(null);
+  const [lightbox, setLightbox] = useState<LightboxPhoto | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -111,19 +116,42 @@ export default function PublicMenu({ catalog }: { catalog: Catalog }) {
     <>
       <header className="topbar">
         <div className="shell topbar-inner">
-          <a className="brand-mini" href="#inicio">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={store.logoUrl || "/assets/logo.jpg"} alt="" />
-            {store.name}
-          </a>
+          <div className="brand-with-logo">
+            <ZoomablePhoto
+              className="logo-photo-button"
+              badge={false}
+              photo={{
+                src: store.logoUrl || "/assets/logo.jpg",
+                alt: `Logo ${store.name}`,
+                title: store.name,
+                subtitle: store.slogan,
+              }}
+              onOpen={setLightbox}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={store.logoUrl || "/assets/logo.jpg"} alt="" />
+            </ZoomablePhoto>
+            <a className="brand-mini" href="#inicio">{store.name}</a>
+          </div>
           <a className="btn-secondary" href="#encomenda">Minha encomenda{totalItems ? ` (${totalItems})` : ""}</a>
         </div>
       </header>
 
       <main className="shell" id="inicio">
         <section className="hero">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img className="hero-logo" src={store.logoUrl || "/assets/logo.jpg"} alt={`Logo ${store.name}`} />
+          <ZoomablePhoto
+            className="hero-logo-button"
+            photo={{
+              src: store.logoUrl || "/assets/logo.jpg",
+              alt: `Logo ${store.name}`,
+              title: store.name,
+              subtitle: store.slogan,
+            }}
+            onOpen={setLightbox}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img className="hero-logo" src={store.logoUrl || "/assets/logo.jpg"} alt="" />
+          </ZoomablePhoto>
           <p className="eyebrow">{store.tagline}</p>
           <h1>{store.name}</h1>
           <p className="slogan">“{store.slogan}”</p>
@@ -184,19 +212,22 @@ export default function PublicMenu({ catalog }: { catalog: Catalog }) {
                       const quantity = cart[product.id] || 0;
                       return (
                         <article className="product-card" key={product.id}>
-                          <button
-                            className="product-photo"
-                            type="button"
-                            onClick={() => product.photoUrl && setLightbox(product)}
-                            aria-label={product.photoUrl ? `Ampliar foto: ${product.name}` : product.name}
-                          >
-                            {product.photoUrl ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img src={product.photoUrl} alt={product.name} loading="lazy" />
-                            ) : (
+                          {product.photoUrl ? (
+                            <ZoomablePhoto
+                              className="product-photo"
+                              photo={{
+                                src: product.photoUrl,
+                                alt: product.name,
+                                title: product.name,
+                                subtitle: `${product.sizeLabel} · ${formatBRL(product.priceCents)}`,
+                              }}
+                              onOpen={setLightbox}
+                            />
+                          ) : (
+                            <div className="product-photo">
                               <span className="product-placeholder">{store.name}</span>
-                            )}
-                          </button>
+                            </div>
+                          )}
                           <div className="product-body">
                             <h3>{product.name}</h3>
                             <p className="muted">{product.description}</p>
@@ -299,8 +330,20 @@ export default function PublicMenu({ catalog }: { catalog: Catalog }) {
         )}
 
         <footer className="footer">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={store.logoUrl || "/assets/logo.jpg"} alt="" />
+          <ZoomablePhoto
+            className="footer-logo-button"
+            badge={false}
+            photo={{
+              src: store.logoUrl || "/assets/logo.jpg",
+              alt: `Logo ${store.name}`,
+              title: store.name,
+              subtitle: store.slogan,
+            }}
+            onOpen={setLightbox}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={store.logoUrl || "/assets/logo.jpg"} alt="" />
+          </ZoomablePhoto>
           <p><strong>{store.name}</strong> — {store.slogan}</p>
           <p>{store.notice} WhatsApp: {store.whatsappDisplay}</p>
         </footer>
@@ -313,18 +356,7 @@ export default function PublicMenu({ catalog }: { catalog: Catalog }) {
         </div>
       )}
 
-      {lightbox?.photoUrl && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={lightbox.name} onClick={() => setLightbox(null)}>
-          <div className="modal-card" onClick={(event) => event.stopPropagation()}>
-            <div className="modal-head">
-              <h3>{lightbox.name}</h3>
-              <button className="btn-secondary" type="button" onClick={() => setLightbox(null)}>Fechar</button>
-            </div>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={lightbox.photoUrl} alt={lightbox.name} />
-          </div>
-        </div>
-      )}
+      <PhotoLightbox photo={lightbox} onClose={() => setLightbox(null)} />
     </>
   );
 }

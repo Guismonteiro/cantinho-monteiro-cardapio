@@ -24,22 +24,21 @@ function pendingPaymentPhrase(order: Pick<Order, "totalCents">): string {
 }
 
 function signature(store: Pick<Store, "ownerName" | "name">): string {
-  return `— ${store.ownerName || store.name}`;
+  return store.ownerName ? `— ${store.ownerName} | ${store.name}` : `— ${store.name}`;
 }
 
 export function customerOrderMessage(order: Order, store: Store): string {
   const itemLines = order.items.map(
     (item) => `• ${item.quantity}× ${item.name}${item.sizeLabel ? ` (${item.sizeLabel})` : ""} — ${formatBRL(item.lineTotalCents)}`,
   );
-  const lines = [
+  const blocks = [
     `Olá, ${store.ownerName || store.name}! Quero fazer uma encomenda:`,
-    ...itemLines,
-    `Total: *${formatBRL(order.totalCents)}*`,
+    [...itemLines, `*Total: ${formatBRL(order.totalCents)}*`].join("\n"),
     `Para ${scheduledPhrase(order)}.`,
   ];
-  if (order.notes) lines.push(`Observações: ${order.notes}`);
-  lines.push(`Sou ${order.customerName}. Meu WhatsApp é ${order.customerPhone}.`);
-  return lines.join("\n");
+  if (order.notes) blocks.push(`Observações: ${order.notes}`);
+  blocks.push(`Sou ${order.customerName}. Meu WhatsApp é ${order.customerPhone}.`);
+  return blocks.join("\n\n");
 }
 
 export function statusMessage(order: Order, store: Store): string {
@@ -48,7 +47,7 @@ export function statusMessage(order: Order, store: Store): string {
   switch (order.status) {
     case "recebido":
       return [
-        `Olá, ${name}! Recebi seu pedido de ${itemsSummary(order)} (${formatBRL(order.totalCents)}).`,
+        `Olá, ${name}! *Recebi seu pedido.*\n${itemsSummary(order)} — ${formatBRL(order.totalCents)}.`,
         `Vou conferir tudo e já te confirmo por aqui. A ${scheduledPhrase(order)}.`,
         signature(store),
       ].join("\n\n");
@@ -60,7 +59,7 @@ export function statusMessage(order: Order, store: Store): string {
           ? "Recebi o sinal pelo Pix; o restante combinamos na entrega ou retirada."
           : pendingPaymentPhrase(order);
       return [
-        `Tudo certo, ${name}! Seu pedido está confirmado para ${scheduledWhen(order)} (${order.deliveryType}).`,
+        `Olá, ${name}! *Seu pedido está confirmado.*\n${order.deliveryType === "entrega" ? "Entrega" : "Retirada"}: ${scheduledWhen(order)}.`,
         payment,
         signature(store),
       ].join("\n\n");
@@ -68,15 +67,15 @@ export function statusMessage(order: Order, store: Store): string {
 
     case "preparando":
       return [
-        `Oi, ${name}! Comecei a preparar seu pedido.`,
+        `Oi, ${name}! *Comecei a preparar seu pedido.*`,
         `A previsão continua sendo ${scheduledPhrase(order)}. Te aviso quando estiver pronto.`,
         signature(store),
       ].join("\n\n");
 
     case "pronto": {
       const ready = order.deliveryType === "entrega"
-        ? `Oi, ${name}! Seu pedido já está pronto e sai para entrega${order.address ? ` no endereço ${order.address}` : ""}.`
-        : `Oi, ${name}! Seu pedido já está pronto para retirada.`;
+        ? `Oi, ${name}! *Seu pedido está pronto para entrega.*${order.address ? `\nEndereço: ${order.address}.` : ""}`
+        : `Oi, ${name}! *Seu pedido está pronto para retirada.*`;
       const lines = [ready, `Horário programado: ${scheduledWhen(order)}.`];
       if (order.paymentStatus === "pendente") lines.push(pendingPaymentPhrase(order));
       if (order.paymentStatus === "sinal") {
@@ -93,7 +92,7 @@ export function statusMessage(order: Order, store: Store): string {
           ? ` hoje, ${formatDateTimeBR(actual)}`
           : ` em ${formatDateTimeBR(actual)}`
         : "";
-      const lines = [`Oi, ${name}! Pedido entregue${when}. Muito obrigada pela confiança!`];
+      const lines = [`Oi, ${name}! *Pedido entregue${when}.*\nMuito obrigada pela confiança! 💛`];
       if (order.paymentStatus === "pendente") {
         lines.push(`Só ficou pendente o pagamento de ${formatBRL(order.totalCents)} pelo Pix; se precisar da chave Pix, é só pedir.`);
       } else if (order.paymentStatus === "sinal") {
@@ -104,7 +103,7 @@ export function statusMessage(order: Order, store: Store): string {
     }
 
     case "cancelado": {
-      const lines = [`Oi, ${name}. Seu pedido foi cancelado, tudo bem?`];
+      const lines = [`Oi, ${name}. *Seu pedido foi cancelado.*`];
       if (order.paymentStatus === "pago" || order.paymentStatus === "sinal") {
         lines.push("Sobre o pagamento que já foi feito, vou te chamar por aqui para combinarmos a devolução.");
       } else {
@@ -125,7 +124,7 @@ export function paymentMessage(order: Order, store: Store): string {
     ? "do restante do pagamento"
     : `de ${formatBRL(order.totalCents)}`;
   return [
-    `Oi, ${name}! Passando só para lembrar do Pix ${amount} ${reference}.`,
+    `Oi, ${name}! Passando só para lembrar do *Pix ${amount}* ${reference}.`,
     "Sem pressa: se precisar da chave Pix, é só pedir que eu envio.",
     signature(store),
   ].join("\n\n");

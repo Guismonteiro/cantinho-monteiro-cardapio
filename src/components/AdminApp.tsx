@@ -5,6 +5,13 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { addDays, dateTimeLocalInSaoPaulo, formatBRL, formatDateBR, formatDateTimeBR, todayInSaoPaulo } from "@/lib/format";
 import { paymentMessage, statusMessage, whatsappUrl } from "@/lib/messages";
+import { buildStandardCaption, captionForCopy, standardizeIdeaCaption } from "@/lib/captions";
+import {
+  PhotoLightbox,
+  RichTextPreview,
+  ZoomablePhoto,
+  type LightboxPhoto,
+} from "@/components/PhotoLightbox";
 import { maskPhone } from "@/lib/validation";
 import type { Category, ContentIdea, Member, Order, Product, Role, Store } from "@/lib/types";
 
@@ -78,6 +85,7 @@ export default function AdminApp() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<{ message: string; status?: number; code?: string } | null>(null);
   const [tab, setTab] = useState<Tab>("pedidos");
+  const [lightbox, setLightbox] = useState<LightboxPhoto | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
@@ -122,14 +130,28 @@ export default function AdminApp() {
   return (
     <main className="admin-shell">
       <header className="admin-head">
-        <Link className="brand-mini" href="/">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={data.store.logoUrl || "/assets/logo.jpg"} alt="" />
-          <span className="brand-mini-text">
-            <span>{data.store.name}</span>
-            <small>Gestão</small>
-          </span>
-        </Link>
+        <div className="brand-with-logo">
+          <ZoomablePhoto
+            className="logo-photo-button"
+            badge={false}
+            photo={{
+              src: data.store.logoUrl || "/assets/logo.jpg",
+              alt: `Logo ${data.store.name}`,
+              title: data.store.name,
+              subtitle: data.store.slogan,
+            }}
+            onOpen={setLightbox}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={data.store.logoUrl || "/assets/logo.jpg"} alt="" />
+          </ZoomablePhoto>
+          <Link className="brand-mini" href="/">
+            <span className="brand-mini-text">
+              <span>{data.store.name}</span>
+              <small>Gestão</small>
+            </span>
+          </Link>
+        </div>
         <div className="admin-head-actions">
           <span className="admin-user" title={data.user.email}>{data.user.email} · {roleLabels[data.member.role]}</span>
           <Link className="btn-secondary" href="/" target="_blank" rel="noreferrer">Cardápio</Link>
@@ -153,10 +175,11 @@ export default function AdminApp() {
       {error && <div className="error-box" role="alert">{error}</div>}
 
       {tab === "pedidos" && <OrdersTab data={data} run={run} />}
-      {tab === "cardapio" && <ProductsTab data={data} canAdmin={canAdmin} run={run} />}
+      {tab === "cardapio" && <ProductsTab data={data} canAdmin={canAdmin} run={run} onOpenPhoto={setLightbox} />}
       {tab === "financas" && <FinanceTab data={data} />}
-      {tab === "conteudo" && <ContentTab data={data} run={run} />}
-      {tab === "loja" && <StoreTab data={data} canAdmin={canAdmin} run={run} />}
+      {tab === "conteudo" && <ContentTab data={data} run={run} onOpenPhoto={setLightbox} />}
+      {tab === "loja" && <StoreTab data={data} canAdmin={canAdmin} run={run} onOpenPhoto={setLightbox} />}
+      <PhotoLightbox photo={lightbox} onClose={() => setLightbox(null)} />
     </main>
   );
 }
@@ -173,6 +196,7 @@ function AuthScreen({
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [lightbox, setLightbox] = useState<LightboxPhoto | null>(null);
 
   useEffect(() => {
     const token = new URLSearchParams(window.location.search).get("token");
@@ -218,8 +242,15 @@ function AuthScreen({
   return (
     <main className="auth-wrap">
       <section className="auth-card">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/assets/logo.jpg" alt="Cantinho Monteiro" />
+        <ZoomablePhoto
+          className="auth-logo-button"
+          badge={false}
+          photo={{ src: "/assets/logo.jpg", alt: "Logo Cantinho Monteiro", title: "Cantinho Monteiro", subtitle: "Sabor caseiro, com muito amor!" }}
+          onOpen={setLightbox}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/assets/logo.jpg" alt="" />
+        </ZoomablePhoto>
         <h1>Gestão Cantinho Monteiro</h1>
         <p className="muted">Cada pessoa entra com seu próprio login. Criar conta não libera acesso sozinho: o email precisa estar na equipe da loja.</p>
         {error && error.status !== 401 && <div className="error-box">{error.message}</div>}
@@ -258,6 +289,7 @@ function AuthScreen({
         </div>
         <p><Link href="/">Voltar ao cardápio</Link></p>
       </section>
+      <PhotoLightbox photo={lightbox} onClose={() => setLightbox(null)} />
     </main>
   );
 }
@@ -394,8 +426,8 @@ function OrdersTab({ data, run }: { data: AdminData; run: (action: () => Promise
             <details className="message-details">
               <summary>Ver mensagens prontas</summary>
               <div className="message-details-body">
-                <pre className="message-preview">{statusMessage(order, data.store)}</pre>
-                {order.paymentStatus !== "pago" && <pre className="message-preview">{paymentMessage(order, data.store)}</pre>}
+                <RichTextPreview className="message-preview-rich" text={statusMessage(order, data.store)} />
+                {order.paymentStatus !== "pago" && <RichTextPreview className="message-preview-rich" text={paymentMessage(order, data.store)} />}
               </div>
             </details>
           </article>
@@ -618,12 +650,35 @@ function ManualOrderForm({ data, run, onDone }: {
   );
 }
 
-function ProductsTab({ data, canAdmin, run }: {
+function ProductsTab({ data, canAdmin, run, onOpenPhoto }: {
   data: AdminData; canAdmin: boolean;
   run: (action: () => Promise<void>, success: string) => Promise<void>;
+  onOpenPhoto: (photo: LightboxPhoto) => void;
 }) {
   const [editing, setEditing] = useState<Product | null>(null);
   const [showForm, setShowForm] = useState(false);
+  const [descriptionEditingId, setDescriptionEditingId] = useState<string | null>(null);
+  const [descriptionDraft, setDescriptionDraft] = useState("");
+
+  async function saveDescription(product: Product) {
+    await run(async () => {
+      await api(`/api/admin/products/${product.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          categoryId: product.categoryId,
+          name: product.name,
+          description: descriptionDraft.trim(),
+          sizeLabel: product.sizeLabel,
+          priceCents: product.priceCents,
+          photoUrl: product.photoUrl,
+          active: product.active,
+          sortOrder: product.sortOrder,
+        }),
+      });
+      setDescriptionEditingId(null);
+    }, "Descrição atualizada.");
+  }
+
   return (
     <section>
       <div className="toolbar-heading">
@@ -633,22 +688,96 @@ function ProductsTab({ data, canAdmin, run }: {
       </div>
       {!canAdmin && <p className="muted">Seu papel permite consultar o cardápio. Alterações exigem administrador ou proprietária.</p>}
       {showForm && canAdmin && (
-        <ProductForm data={data} product={editing} run={run} onDone={() => { setShowForm(false); setEditing(null); }} />
+        <ProductForm
+          data={data}
+          product={editing}
+          run={run}
+          onOpenPhoto={onOpenPhoto}
+          onDone={() => { setShowForm(false); setEditing(null); }}
+        />
       )}
       <div className="admin-grid">
         {data.products.map((product) => (
           <article className="product-card mini-product" key={product.id}>
             {product.photoUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={product.photoUrl} alt="" />
+              <ZoomablePhoto
+                className="mini-photo-button"
+                badge={false}
+                photo={{
+                  src: product.photoUrl,
+                  alt: product.name,
+                  title: product.name,
+                  subtitle: `${product.categoryName} · ${product.sizeLabel} · ${formatBRL(product.priceCents)}`,
+                }}
+                onOpen={onOpenPhoto}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={product.photoUrl} alt="" />
+                <span className="zoom-badge compact" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"
+                    strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8M11 8v6M8 11h6" />
+                  </svg>
+                  Ampliar
+                </span>
+              </ZoomablePhoto>
             ) : <div className="mini-placeholder">CM</div>}
-            <div>
+            <div className="mini-product-content">
               <h3>{product.name}</h3>
               <p className="muted">{product.categoryName} · {product.sizeLabel} · {formatBRL(product.priceCents)}</p>
               <span className={`badge ${product.active ? "" : "warn"}`}>{product.active ? "Ativo" : "Inativo"}</span>
+
+              <div className="description-block">
+                <div className="description-label">
+                  <span>Descrição</span>
+                  {canAdmin && descriptionEditingId !== product.id && (
+                    <button
+                      className="btn-ghost"
+                      type="button"
+                      onClick={() => {
+                        setDescriptionEditingId(product.id);
+                        setDescriptionDraft(product.description);
+                      }}
+                    >
+                      Editar descrição
+                    </button>
+                  )}
+                </div>
+                {descriptionEditingId === product.id ? (
+                  <div className="inline-editor product-description-editor">
+                    <div className="inline-editor-head">
+                      <strong>Editar descrição</strong>
+                      <span>{descriptionDraft.length}/1000</span>
+                    </div>
+                    <div className="field">
+                      <label htmlFor={`product-description-${product.id}`}>Texto que aparece no cardápio</label>
+                      <textarea
+                        id={`product-description-${product.id}`}
+                        value={descriptionDraft}
+                        maxLength={1000}
+                        autoFocus
+                        onChange={(event) => setDescriptionDraft(event.target.value)}
+                        placeholder="Descreva o sabor, os ingredientes principais e para quem serve."
+                      />
+                    </div>
+                    <RichTextPreview text={descriptionDraft.trim() || "A prévia da descrição aparece aqui."} />
+                    <div className="editor-actions">
+                      <button className="btn-secondary" type="button" onClick={() => setDescriptionEditingId(null)}>
+                        Cancelar
+                      </button>
+                      <button className="btn" type="button" onClick={() => void saveDescription(product)}>
+                        Salvar descrição
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="description-text">{product.description || "Sem descrição cadastrada."}</p>
+                )}
+              </div>
+
               {canAdmin && (
                 <div className="actions">
-                  <button className="btn-secondary" type="button" onClick={() => { setEditing(product); setShowForm(true); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Editar</button>
+                  <button className="btn-secondary" type="button" onClick={() => { setEditing(product); setShowForm(true); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Editar produto</button>
                   <button className="btn-danger" type="button" onClick={() => {
                     if (confirm(`Excluir ${product.name}?`)) {
                       void run(async () => { await api(`/api/admin/products/${product.id}`, { method: "DELETE" }); }, "Produto excluído.");
@@ -664,10 +793,11 @@ function ProductsTab({ data, canAdmin, run }: {
   );
 }
 
-function ProductForm({ data, product, run, onDone }: {
+function ProductForm({ data, product, run, onDone, onOpenPhoto }: {
   data: AdminData; product: Product | null;
   run: (action: () => Promise<void>, success: string) => Promise<void>;
   onDone: () => void;
+  onOpenPhoto: (photo: LightboxPhoto) => void;
 }) {
   const [form, setForm] = useState({
     categoryId: product?.categoryId || data.categories[0]?.id || "",
@@ -677,6 +807,16 @@ function ProductForm({ data, product, run, onDone }: {
     sortOrder: product?.sortOrder || 0,
   });
   const [file, setFile] = useState<File | null>(null);
+  const filePreviewPhoto = useMemo(
+    () => (file ? URL.createObjectURL(file) : ""),
+    [file],
+  );
+  useEffect(() => {
+    return () => {
+      if (filePreviewPhoto) URL.revokeObjectURL(filePreviewPhoto);
+    };
+  }, [filePreviewPhoto]);
+  const previewPhoto = filePreviewPhoto || form.photoUrl.trim();
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -715,7 +855,17 @@ function ProductForm({ data, product, run, onDone }: {
         </div>
         <div className="field"><label>Tamanho / serve</label><input value={form.sizeLabel} onChange={(e) => setForm({ ...form, sizeLabel: e.target.value })} /></div>
         <div className="field"><label>Preço (R$) *</label><input inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} required /></div>
-        <div className="field full"><label>Descrição</label><textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
+        <div className="field full">
+          <label htmlFor="product-form-description">Descrição do produto</label>
+          <textarea
+            id="product-form-description"
+            value={form.description}
+            maxLength={1000}
+            onChange={(e) => setForm({ ...form, description: e.target.value })}
+            placeholder="Descreva o sabor, os ingredientes principais e para quem serve."
+          />
+          <span className="char-count">{form.description.length}/1000</span>
+        </div>
         <div className="field"><label>URL da foto</label><input value={form.photoUrl} onChange={(e) => setForm({ ...form, photoUrl: e.target.value })} placeholder="https://... ou /assets/..." /></div>
         <div className="field"><label>Ou enviar foto (JPG/PNG/WebP, até 5 MB)</label>
           <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setFile(e.target.files?.[0] || null)} />
@@ -727,6 +877,31 @@ function ProductForm({ data, product, run, onDone }: {
           </select>
         </div>
       </div>
+
+      <div className="product-form-preview">
+        <div className="description-label"><span>Prévia</span><span>Toque na foto para ampliar</span></div>
+        {previewPhoto && (
+          <ZoomablePhoto
+            className="product-photo-preview"
+            photo={{
+              src: previewPhoto,
+              alt: form.name || "Foto do produto",
+              title: form.name || "Novo produto",
+              subtitle: form.sizeLabel,
+            }}
+            onOpen={onOpenPhoto}
+          />
+        )}
+        <RichTextPreview
+          className="caption-preview"
+          text={[
+            `✨ ${form.name || "Nome do produto"}`,
+            form.description.trim() || "A descrição do produto aparece aqui.",
+            [form.sizeLabel, form.price ? `R$ ${form.price}` : ""].filter(Boolean).join(" · "),
+          ].filter(Boolean).join("\n\n")}
+        />
+      </div>
+
       <button className="btn btn-wide" type="submit" style={{ marginTop: "1rem" }}>Salvar produto</button>
     </form>
   );
@@ -771,15 +946,58 @@ function FinanceTab({ data }: { data: AdminData }) {
   );
 }
 
-function ContentTab({ data, run }: {
+function ContentTab({ data, run, onOpenPhoto }: {
   data: AdminData;
   run: (action: () => Promise<void>, success: string) => Promise<void>;
+  onOpenPhoto: (photo: LightboxPhoto) => void;
 }) {
   const [editing, setEditing] = useState<ContentIdea | null>(null);
   const [showForm, setShowForm] = useState(false);
+  const [captionEditingId, setCaptionEditingId] = useState<string | null>(null);
+  const [captionDraft, setCaptionDraft] = useState("");
+  const [hashtagsDraft, setHashtagsDraft] = useState("");
+
+  function linkedProduct(idea: ContentIdea) {
+    return data.products.find((product) => product.id === idea.productId) || null;
+  }
+
+  async function saveIdea(idea: ContentIdea, caption: string, hashtags: string, success: string) {
+    await run(async () => {
+      await api(`/api/admin/ideas/${idea.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          productId: idea.productId,
+          title: idea.title,
+          caption: caption.trim(),
+          hashtags: hashtags.trim(),
+          status: idea.status,
+          scheduledFor: idea.scheduledFor,
+        }),
+      });
+      setCaptionEditingId(null);
+    }, success);
+  }
+
+  function openCaptionEditor(idea: ContentIdea) {
+    setCaptionEditingId(idea.id);
+    setCaptionDraft(idea.caption);
+    setHashtagsDraft(idea.hashtags);
+  }
+
+  function standardizeDraft(idea: ContentIdea) {
+    const standard = buildStandardCaption({
+      store: data.store,
+      product: linkedProduct(idea),
+      title: idea.title,
+      caption: captionDraft,
+      hashtags: hashtagsDraft,
+    });
+    setCaptionDraft(standard.caption);
+    setHashtagsDraft(standard.hashtags);
+  }
 
   async function copyIdea(idea: ContentIdea) {
-    const text = `${idea.caption}\n\n${idea.hashtags}`.trim();
+    const text = captionForCopy(idea.caption, idea.hashtags);
     try {
       if (idea.photoUrl && navigator.share) {
         const response = await fetch(idea.photoUrl);
@@ -791,10 +1009,10 @@ function ContentTab({ data, run }: {
         }
       }
       await navigator.clipboard.writeText(text);
-      alert("Legenda copiada. A foto pode ser aberta pelo botão Ver foto.");
+      alert("Legenda padronizada copiada.");
     } catch {
       await navigator.clipboard.writeText(text).catch(() => undefined);
-      alert("Legenda copiada.");
+      alert("Legenda padronizada copiada.");
     }
   }
 
@@ -804,39 +1022,163 @@ function ContentTab({ data, run }: {
         <h2 className="section-title">Conteúdo</h2>
         <button className="btn-secondary" type="button" onClick={() => void run(async () => {
           await api("/api/admin/ideas/generate-week", { method: "POST", body: "{}" });
-        }, "Semana de conteúdo gerada.")}>Gerar semana</button>
+        }, "Semana de conteúdo gerada com legendas padronizadas.")}>Gerar semana</button>
         <button className="btn" type="button" onClick={() => { setEditing(null); setShowForm(!showForm); }}>{showForm ? "Fechar" : "Nova ideia"}</button>
       </div>
-      {showForm && <IdeaForm data={data} idea={editing} run={run} onDone={() => { setShowForm(false); setEditing(null); }} />}
+      {showForm && (
+        <IdeaForm
+          data={data}
+          idea={editing}
+          run={run}
+          onDone={() => { setShowForm(false); setEditing(null); }}
+        />
+      )}
       <div className="card-list">
         {!data.ideas.length && <div className="panel">Nenhuma ideia ainda. Gere uma semana a partir do cardápio.</div>}
-        {data.ideas.map((idea) => (
-          <article className="idea-card" key={idea.id}>
-            <div className="card-head">
-              <div>
-                <h3>{idea.title}</h3>
-                <p className="muted">{idea.scheduledFor ? formatDateBR(idea.scheduledFor) : "Sem data"} · {idea.productName || "Sem produto vinculado"}</p>
+        {data.ideas.map((idea) => {
+          const product = linkedProduct(idea);
+          const isEditingCaption = captionEditingId === idea.id;
+          return (
+            <article className="idea-card" key={idea.id}>
+              <div className="card-head">
+                <div>
+                  <h3>{idea.title}</h3>
+                  <p className="muted">{idea.scheduledFor ? formatDateBR(idea.scheduledFor) : "Sem data"} · {idea.productName || "Sem produto vinculado"}</p>
+                </div>
+                <span className="badge">{idea.status}</span>
               </div>
-              <span className="badge">{idea.status}</span>
-            </div>
-            {idea.photoUrl && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img className="idea-photo" src={idea.photoUrl} alt="" />
-            )}
-            <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{idea.caption}</p>
-            <p className="muted">{idea.hashtags}</p>
-            <div className="actions">
-              <button className="btn-secondary" type="button" onClick={() => void copyIdea(idea)}>Copiar legenda</button>
-              {idea.photoUrl && <a className="btn-secondary" href={idea.photoUrl} target="_blank" rel="noreferrer">Ver foto</a>}
-              <button className="btn-secondary" type="button" onClick={() => { setEditing(idea); setShowForm(true); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Editar</button>
-              <button className="btn-danger" type="button" onClick={() => {
-                if (confirm("Excluir esta ideia?")) void run(async () => {
-                  await api(`/api/admin/ideas/${idea.id}`, { method: "DELETE" });
-                }, "Ideia excluída.");
-              }}>Excluir</button>
-            </div>
-          </article>
-        ))}
+
+              {idea.photoUrl && (
+                <ZoomablePhoto
+                  className="idea-photo-button"
+                  photo={{
+                    src: idea.photoUrl,
+                    alt: idea.productName || idea.title,
+                    title: idea.title,
+                    subtitle: idea.productName || undefined,
+                  }}
+                  onOpen={onOpenPhoto}
+                />
+              )}
+
+              <div className="description-block">
+                <div className="description-label">
+                  <span>Descrição / legenda</span>
+                  {!isEditingCaption && (
+                    <button className="btn-ghost" type="button" onClick={() => openCaptionEditor(idea)}>
+                      Editar descrição
+                    </button>
+                  )}
+                </div>
+
+                {isEditingCaption ? (
+                  <div className="inline-editor">
+                    <div className="inline-editor-head">
+                      <strong>Editar descrição</strong>
+                      <span>{captionDraft.length}/3000</span>
+                    </div>
+                    <div className="field">
+                      <label htmlFor={`idea-caption-${idea.id}`}>Legenda</label>
+                      <textarea
+                        id={`idea-caption-${idea.id}`}
+                        value={captionDraft}
+                        maxLength={3000}
+                        autoFocus
+                        onChange={(event) => setCaptionDraft(event.target.value)}
+                        placeholder="Escreva a legenda do post..."
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor={`idea-hashtags-${idea.id}`}>Hashtags</label>
+                      <textarea
+                        id={`idea-hashtags-${idea.id}`}
+                        value={hashtagsDraft}
+                        maxLength={1000}
+                        rows={2}
+                        onChange={(event) => setHashtagsDraft(event.target.value)}
+                        placeholder="#CantinhoMonteiro #ComidaCaseira"
+                      />
+                      <span className="char-count">{hashtagsDraft.length}/1000</span>
+                    </div>
+                    <div>
+                      <div className="description-label"><span>Prévia profissional</span></div>
+                      <RichTextPreview text={captionForCopy(captionDraft, hashtagsDraft)} />
+                    </div>
+                    <div className="editor-actions">
+                      <button className="btn-secondary wide" type="button" onClick={() => standardizeDraft(idea)}>
+                        Padronizar legenda
+                      </button>
+                      <button className="btn-secondary" type="button" onClick={() => setCaptionEditingId(null)}>
+                        Cancelar
+                      </button>
+                      <button
+                        className="btn"
+                        type="button"
+                        onClick={() => void saveIdea(idea, captionDraft, hashtagsDraft, "Descrição atualizada.")}
+                      >
+                        Salvar descrição
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <RichTextPreview
+                    className="caption-preview"
+                    text={captionForCopy(idea.caption, idea.hashtags)}
+                  />
+                )}
+              </div>
+
+              <div className="idea-actions">
+                <button
+                  className="btn edit-description-action"
+                  type="button"
+                  onClick={() => isEditingCaption ? setCaptionEditingId(null) : openCaptionEditor(idea)}
+                >
+                  {isEditingCaption ? "Fechar edição" : "Editar descrição"}
+                </button>
+                <button className="btn-secondary" type="button" onClick={() => void copyIdea(idea)}>
+                  Copiar legenda
+                </button>
+                {idea.photoUrl && (
+                  <button
+                    className="btn-secondary"
+                    type="button"
+                    onClick={() => onOpenPhoto({
+                      src: idea.photoUrl!,
+                      alt: idea.productName || idea.title,
+                      title: idea.title,
+                      subtitle: idea.productName || undefined,
+                    })}
+                  >
+                    Ampliar foto
+                  </button>
+                )}
+                <button
+                  className="btn-secondary"
+                  type="button"
+                  onClick={() => {
+                    const standard = standardizeIdeaCaption(idea, product, data.store);
+                    void saveIdea(idea, standard.caption, standard.hashtags, "Legenda padronizada.");
+                  }}
+                >
+                  Padronizar legenda
+                </button>
+                <button
+                  className="btn-secondary"
+                  type="button"
+                  onClick={() => { setEditing(idea); setShowForm(true); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+                >
+                  Editar ideia
+                </button>
+                <button className="btn-danger" type="button" onClick={() => {
+                  if (confirm("Excluir esta ideia?")) void run(async () => {
+                    await api(`/api/admin/ideas/${idea.id}`, { method: "DELETE" });
+                  }, "Ideia excluída.");
+                }}>Excluir</button>
+              </div>
+            </article>
+          );
+        })}
       </div>
     </section>
   );
@@ -849,9 +1191,27 @@ function IdeaForm({ data, idea, run, onDone }: {
 }) {
   const [form, setForm] = useState({
     productId: idea?.productId || "", title: idea?.title || "", caption: idea?.caption || "",
-    hashtags: idea?.hashtags || "#CantinhoMonteiro #ComidaCaseira #Encomendas",
+    hashtags: idea?.hashtags || "#CantinhoMonteiro #ComidaCaseira #Encomendas #SaborCaseiro",
     status: idea?.status || "ideia", scheduledFor: idea?.scheduledFor || "",
   });
+
+  function standardize() {
+    const product = data.products.find((item) => item.id === form.productId) || null;
+    const standard = buildStandardCaption({
+      store: data.store,
+      product,
+      title: form.title || product?.name || data.store.name,
+      caption: form.caption,
+      hashtags: form.hashtags,
+    });
+    setForm((current) => ({
+      ...current,
+      title: current.title || product?.name || current.title,
+      caption: standard.caption,
+      hashtags: standard.hashtags,
+    }));
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     await run(async () => {
@@ -862,6 +1222,7 @@ function IdeaForm({ data, idea, run, onDone }: {
       onDone();
     }, idea ? "Ideia atualizada." : "Ideia criada.");
   }
+
   return (
     <form className="panel" onSubmit={submit} style={{ marginBottom: "1rem" }}>
       <h2>{idea ? "Editar ideia" : "Nova ideia"}</h2>
@@ -873,8 +1234,28 @@ function IdeaForm({ data, idea, run, onDone }: {
             {data.products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </div>
-        <div className="field full"><label>Legenda</label><textarea value={form.caption} onChange={(e) => setForm({ ...form, caption: e.target.value })} /></div>
-        <div className="field full"><label>Hashtags</label><input value={form.hashtags} onChange={(e) => setForm({ ...form, hashtags: e.target.value })} /></div>
+        <div className="field full">
+          <label htmlFor="idea-form-caption">Descrição / legenda</label>
+          <textarea
+            id="idea-form-caption"
+            value={form.caption}
+            maxLength={3000}
+            onChange={(e) => setForm({ ...form, caption: e.target.value })}
+            placeholder="Escreva a legenda ou toque em Padronizar legenda."
+          />
+          <span className="char-count">{form.caption.length}/3000</span>
+        </div>
+        <div className="field full">
+          <label htmlFor="idea-form-hashtags">Hashtags</label>
+          <textarea
+            id="idea-form-hashtags"
+            value={form.hashtags}
+            maxLength={1000}
+            rows={2}
+            onChange={(e) => setForm({ ...form, hashtags: e.target.value })}
+          />
+          <span className="char-count">{form.hashtags.length}/1000</span>
+        </div>
         <div className="field"><label>Status</label>
           <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as ContentIdea["status"] })}>
             <option value="ideia">Ideia</option><option value="agendado">Agendado</option><option value="postado">Postado</option>
@@ -882,7 +1263,16 @@ function IdeaForm({ data, idea, run, onDone }: {
         </div>
         <div className="field"><label>Data</label><input type="date" value={form.scheduledFor} onChange={(e) => setForm({ ...form, scheduledFor: e.target.value })} /></div>
       </div>
-      <button className="btn btn-wide" type="submit" style={{ marginTop: "1rem" }}>Salvar ideia</button>
+
+      <div className="product-form-preview">
+        <div className="description-label"><span>Prévia profissional</span></div>
+        <RichTextPreview text={captionForCopy(form.caption, form.hashtags)} />
+      </div>
+
+      <div className="editor-actions" style={{ marginTop: "1rem" }}>
+        <button className="btn-secondary" type="button" onClick={standardize}>Padronizar legenda</button>
+        <button className="btn" type="submit">Salvar ideia</button>
+      </div>
     </form>
   );
 }
@@ -1036,9 +1426,10 @@ function OrderTransferPanel({ run }: {
   );
 }
 
-function StoreTab({ data, canAdmin, run }: {
+function StoreTab({ data, canAdmin, run, onOpenPhoto }: {
   data: AdminData; canAdmin: boolean;
   run: (action: () => Promise<void>, success: string) => Promise<void>;
+  onOpenPhoto: (photo: LightboxPhoto) => void;
 }) {
   const [store, setStore] = useState({
     name: data.store.name, tagline: data.store.tagline, slogan: data.store.slogan,
@@ -1084,6 +1475,23 @@ function StoreTab({ data, canAdmin, run }: {
           <div className="field"><label>Pagamento padrão</label><input disabled={!canAdmin} value={store.paymentMethod} onChange={(e) => setStore({ ...store, paymentMethod: e.target.value })} /></div>
           <div className="field full"><label>Aviso</label><input disabled={!canAdmin} value={store.notice} onChange={(e) => setStore({ ...store, notice: e.target.value })} /></div>
           <div className="field full"><label>URL do logo</label><input disabled={!canAdmin} value={store.logoUrl} onChange={(e) => setStore({ ...store, logoUrl: e.target.value })} /></div>
+        </div>
+        <div className="product-form-preview">
+          <div className="description-label"><span>Logo</span><span>Toque para ampliar</span></div>
+          <ZoomablePhoto
+            className="auth-logo-button"
+            badge={false}
+            photo={{
+              src: store.logoUrl || "/assets/logo.jpg",
+              alt: `Logo ${store.name}`,
+              title: store.name,
+              subtitle: store.slogan,
+            }}
+            onOpen={onOpenPhoto}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={store.logoUrl || "/assets/logo.jpg"} alt="" />
+          </ZoomablePhoto>
         </div>
         {canAdmin && <button className="btn btn-wide" type="submit" style={{ marginTop: "1rem" }}>Salvar loja</button>}
       </form>

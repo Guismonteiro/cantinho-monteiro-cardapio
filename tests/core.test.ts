@@ -12,6 +12,7 @@ import {
   shouldPrepareDatabase,
 } from "../scripts/vercel-build.mjs";
 import { customerOrderMessage, paymentMessage, statusMessage, whatsappUrl } from "@/lib/messages";
+import { buildStandardCaption, captionForCopy, standardizeIdeaCaption } from "@/lib/captions";
 import { seedCatalog } from "@/lib/seed";
 import { isValidBrazilianPhone, maskPhone, normalizePhone, orderPatchSchema, publicOrderSchema } from "@/lib/validation";
 import type { Order } from "@/lib/types";
@@ -69,7 +70,7 @@ describe("mensagens e seed", () => {
     const message = customerOrderMessage({ ...baseOrder, notes: "Pouco sal, por favor." }, catalog.store);
     expect(message).toContain("Quero fazer uma encomenda:");
     expect(message).toContain("1× Strogonoff de Frango");
-    expect(message).toContain(`Total: *${formatBRL(8500)}*`);
+    expect(message).toContain(`*Total: ${formatBRL(8500)}*`);
     expect(message).toContain("retirada programada");
     expect(message).toContain("Observações: Pouco sal, por favor.");
     expect(message).not.toContain("🧾");
@@ -157,7 +158,7 @@ describe("mensagens e seed", () => {
     expect(reminder).toContain("Sem pressa");
     expect(reminder).toContain("chave Pix");
     expect(reminder).not.toContain("Strogonoff");
-    expect(reminder.length).toBeLessThan(320);
+    expect(reminder.length).toBeLessThan(380);
   });
 
   it("converte datetime-local como horário de São Paulo", () => {
@@ -317,5 +318,109 @@ describe("mobile premium e backfill de entrega", () => {
     expect(sql).toContain("COALESCE(status_changed_at, updated_at)");
     expect(sql).toContain("delivered_at IS NULL");
     expect(sql).not.toMatch(/SET delivered_at = delivery_date/);
+  });
+});
+
+
+describe("legendas padronizadas e zoom de fotos", () => {
+  const catalog = seedCatalog();
+  const product = {
+    ...catalog.products[0],
+    name: "Teste",
+    description: "Teste 1 pessoa.",
+    sizeLabel: "1 pessoa",
+    priceCents: 3990,
+    categoryName: "À la carte",
+  };
+
+  it("padroniza legenda antiga sem duplicar teste, tamanho, preço ou WhatsApp", () => {
+    const standard = standardizeIdeaCaption({
+      title: "Teste — feito sob encomenda",
+      caption: "Teste feito sob encomenda. Teste 1 pessoa. R$ 39,90. Trabalhamos somente mediante encomenda — peça pelo WhatsApp 11 96309-6822.",
+      hashtags: "#CantinhoMonteiro #ComidaCaseira #Encomendas #SaborCaseiro",
+    }, product, catalog.store);
+
+    expect(standard.caption).toContain("✨ Teste — feito sob encomenda");
+    expect(standard.caption).toContain("\n\nTeste.\n\n");
+    expect(standard.caption).toContain("• Tamanho: 1 pessoa");
+    expect(standard.caption).toContain("• Valor: R$ 39,90");
+    expect(standard.caption.match(/39,90/g)).toHaveLength(1);
+    expect(standard.caption.match(/96309-6822/g)).toHaveLength(1);
+    expect(standard.caption.match(/1 pessoa/g)).toHaveLength(1);
+    expect(standard.caption).not.toContain("Trabalhamos somente mediante encomenda");
+    expect(standard.caption).toContain("— Selma | Cantinho Monteiro");
+    expect(standard.hashtags).toContain("#CantinhoMonteiro");
+    expect(standard.fullText.endsWith(standard.hashtags)).toBe(true);
+  });
+
+  it("gera legenda profissional a partir do produto e preserva descrição editada", () => {
+    const generated = buildStandardCaption({
+      store: catalog.store,
+      product: catalog.products[0],
+      title: `${catalog.products[0].name} — sabor caseiro`,
+      theme: "sabor caseiro",
+    });
+    expect(generated.caption).toContain(catalog.products[0].name);
+    expect(generated.caption).toContain("• Valor:");
+    expect(generated.caption).toContain("📲 Encomendas pelo WhatsApp:");
+    expect(generated.caption).toContain("Teste.");
+
+    const edited = buildStandardCaption({
+      store: catalog.store,
+      product: catalog.products[0],
+      title: catalog.products[0].name,
+      caption: "Receita da família, com cobertura generosa. R$ 65,00. WhatsApp 11 96309-6822.",
+      hashtags: "#BoloCaseiro #CantinhoMonteiro",
+    });
+    expect(edited.caption).toContain("Receita da família, com cobertura generosa.");
+    expect(edited.caption.match(/65,00/g)).toHaveLength(1);
+    expect(edited.hashtags).toContain("#BoloCaseiro");
+    expect(captionForCopy(`${edited.caption}\n\n${edited.hashtags}`, edited.hashtags)
+      .match(/#CantinhoMonteiro/g)).toHaveLength(1);
+  });
+
+  it("mensagens usam assinatura padronizada e negrito só nos pontos-chave", () => {
+    const order: Order = {
+      id: "order-caption", customerName: "Renata Carlos", customerPhone: "11987654321",
+      channel: "cardapio", status: "confirmado", paymentStatus: "pendente",
+      deliveryType: "retirada", deliveryDate: "2026-12-12", deliveryTime: "12:00",
+      address: "", notes: "", totalCents: 8500, createdAt: "2026-12-11T00:00:00Z",
+      deliveredAt: null, statusChangedAt: null,
+      items: [{
+        id: "item-caption", productId: null, name: "Strogonoff de Frango",
+        sizeLabel: "Travessa", quantity: 1, unitPriceCents: 8500, lineTotalCents: 8500,
+      }],
+    };
+    const confirmed = statusMessage(order, catalog.store);
+    expect(confirmed).toContain("*Seu pedido está confirmado.*");
+    expect(confirmed).toContain("— Selma | Cantinho Monteiro");
+    expect(confirmed.match(/\*/g)).toHaveLength(2);
+    expect(paymentMessage(order, catalog.store)).toContain("— Selma | Cantinho Monteiro");
+  });
+
+  it("lightbox reutilizável tem pinça, arrastar, toque duplo, botões e ESC", () => {
+    const component = readFileSync(
+      new URL("../src/components/PhotoLightbox.tsx", import.meta.url),
+      "utf8",
+    );
+    const admin = readFileSync(new URL("../src/components/AdminApp.tsx", import.meta.url), "utf8");
+    const publicMenu = readFileSync(new URL("../src/components/PublicMenu.tsx", import.meta.url), "utf8");
+    const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
+
+    expect(component).toContain("onPointerMove");
+    expect(component).toContain("pointerDistance");
+    expect(component).toContain("lastTapRef");
+    expect(component).toContain("Aumentar zoom");
+    expect(component).toContain("Diminuir zoom");
+    expect(component).toContain("Resetar");
+    expect(component).toContain('event.key === "Escape"');
+    expect(component).toContain('document.body.style.overflow = "hidden"');
+    expect(admin).toContain("Ampliar foto");
+    expect(admin).toContain("Editar descrição");
+    expect(admin).toContain("Padronizar legenda");
+    expect(admin).not.toContain('>Ver foto</a>');
+    expect(publicMenu).toContain("<PhotoLightbox");
+    expect(css).toContain("touch-action: none");
+    expect(css).toContain("env(safe-area-inset-bottom)");
   });
 });
