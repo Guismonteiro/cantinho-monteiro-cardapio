@@ -1,5 +1,7 @@
 -- Estúdio de conteúdo: formato de publicação, template visual e textos da arte.
 -- Idempotente e compatível com conteúdos antigos (defaults sensatos).
+-- Pode rodar de novo após aplicação parcial: colunas com IF NOT EXISTS,
+-- limpeza de valores inválidos e constraints recriadas com DROP IF EXISTS.
 
 ALTER TABLE content_ideas
   ADD COLUMN IF NOT EXISTS format text NOT NULL DEFAULT 'post-instagram',
@@ -23,31 +25,22 @@ UPDATE content_ideas SET scheduled_time = ''
   WHERE scheduled_time IS NULL
      OR scheduled_time !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$';
 
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint WHERE conname = 'content_ideas_format_check'
-  ) THEN
-    ALTER TABLE content_ideas ADD CONSTRAINT content_ideas_format_check
-      CHECK (format IN (
-        'story-instagram', 'post-instagram', 'status-whatsapp', 'mensagem-whatsapp'
-      ));
-  END IF;
+-- Sem bloco DO/dollar-quoting: comandos simples e idempotentes, seguros para
+-- rodar de novo mesmo se uma execução anterior aplicou parte da migration.
+-- Os UPDATEs acima já limparam valores inválidos, então os CHECKs passam.
+ALTER TABLE content_ideas DROP CONSTRAINT IF EXISTS content_ideas_format_check;
+ALTER TABLE content_ideas ADD CONSTRAINT content_ideas_format_check
+  CHECK (format IN (
+    'story-instagram', 'post-instagram', 'status-whatsapp', 'mensagem-whatsapp'
+  ));
 
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint WHERE conname = 'content_ideas_template_check'
-  ) THEN
-    ALTER TABLE content_ideas ADD CONSTRAINT content_ideas_template_check
-      CHECK (template IN ('classico-verde', 'claro-premium', 'destaque-terracota'));
-  END IF;
+ALTER TABLE content_ideas DROP CONSTRAINT IF EXISTS content_ideas_template_check;
+ALTER TABLE content_ideas ADD CONSTRAINT content_ideas_template_check
+  CHECK (template IN ('classico-verde', 'claro-premium', 'destaque-terracota'));
 
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint WHERE conname = 'content_ideas_scheduled_time_check'
-  ) THEN
-    ALTER TABLE content_ideas ADD CONSTRAINT content_ideas_scheduled_time_check
-      CHECK (scheduled_time = '' OR scheduled_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$');
-  END IF;
-END $$;
+ALTER TABLE content_ideas DROP CONSTRAINT IF EXISTS content_ideas_scheduled_time_check;
+ALTER TABLE content_ideas ADD CONSTRAINT content_ideas_scheduled_time_check
+  CHECK (scheduled_time = '' OR scheduled_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$');
 
 CREATE INDEX IF NOT EXISTS content_ideas_store_format_status_idx
   ON content_ideas(store_id, format, status) WHERE deleted_at IS NULL;
