@@ -73,23 +73,58 @@ export const CONTENT_ART_MIME_TYPE = "image/jpeg";
 /** Diferença máxima de proporção para o automático ainda preencher a moldura. */
 export const CONTENT_PHOTO_AUTO_FILL_MAX_RATIO = 1.18;
 
-export function contentArtLayout(formatId: string | null | undefined): ContentArtLayout {
+export interface ContentArtLayoutOptions {
+  imageWidth?: number | null;
+  imageHeight?: number | null;
+  fit?: ContentPhotoFit | string | null;
+}
+
+/**
+ * Layout editorial edge-to-edge, como a referência quadrada aprovada:
+ * foto larga quase de ponta a ponta no topo e painel ocupando todo o
+ * restante do canvas. A altura da moldura acompanha a proporção real da
+ * foto (dentro de limites por formato), então foto horizontal em formato
+ * vertical aparece inteira e larga sem faixas mortas de fundo desfocado —
+ * quem cresce é o painel, com tipografia proporcional.
+ */
+export function contentArtLayout(
+  formatId: string | null | undefined,
+  options: ContentArtLayoutOptions = {},
+): ContentArtLayout {
   const format = contentFormat(formatId);
   const tall = format.height / format.width > 1.5;
   const square = format.height === format.width;
 
-  const panelHeight = tall ? 440 : square ? 314 : 390;
-  const panelBottom = tall ? 56 : square ? 22 : 28;
-  const panelY = format.height - panelBottom - panelHeight;
-  const panelInsetX = tall ? 42 : square ? 36 : 38;
-  const frameTop = tall ? 150 : square ? 42 : 46;
-  const frameGap = tall ? 42 : square ? 30 : 32;
+  const panelInsetX = 24;
+  const panelBottom = 24;
+  const frameTop = tall ? 64 : square ? 24 : 28;
+  const frameGap = 20;
+  const frameWidth = format.width - panelInsetX * 2;
+  // Faixa de altura do painel: mínimo compacto (foto preenche) e máximo
+  // editorial (foto horizontal inteira em formato vertical).
+  const panelMin = tall ? 620 : square ? 300 : 430;
+  const panelMax = tall ? 1124 : square ? 360 : 620;
+  const frameMax = format.height - frameTop - frameGap - panelBottom - panelMin;
+  const frameMin = format.height - frameTop - frameGap - panelBottom - panelMax;
+
+  const imageRatio = options.imageWidth && options.imageHeight
+    ? options.imageWidth / options.imageHeight
+    : 1.5; // padrão: foto horizontal típica do cardápio
+  const requestedFit = contentPhotoFit(options.fit || undefined);
+  const naturalFrameHeight = frameWidth / imageRatio;
+  const frameHeight = Math.round(
+    requestedFit === "preencher"
+      ? frameMax
+      : Math.min(frameMax, Math.max(frameMin, naturalFrameHeight)),
+  );
+  const panelHeight = format.height - frameTop - frameGap - panelBottom - frameHeight;
+  const panelY = frameTop + frameHeight + frameGap;
   const photoFrame = {
     x: panelInsetX,
     y: frameTop,
-    width: format.width - panelInsetX * 2,
-    height: panelY - frameGap - frameTop,
-    radius: tall ? 46 : square ? 36 : 42,
+    width: frameWidth,
+    height: frameHeight,
+    radius: tall ? 40 : square ? 34 : 38,
   };
 
   return {
@@ -105,11 +140,11 @@ export function contentArtLayout(formatId: string | null | undefined): ContentAr
     panelHeight,
     panelBottom,
     panelInsetX,
-    panelRadius: tall ? 46 : square ? 36 : 42,
+    panelRadius: tall ? 40 : square ? 34 : 38,
     // Selo pequeno no canto da moldura: a marca não cobre o produto.
-    logoSize: tall ? 72 : square ? 62 : 66,
-    logoTop: frameTop + (tall ? 26 : 22),
-    logoLeft: panelInsetX + (tall ? 26 : 22),
+    logoSize: tall ? 68 : square ? 60 : 64,
+    logoTop: frameTop + 20,
+    logoLeft: panelInsetX + 20,
   };
 }
 
@@ -553,7 +588,7 @@ async function encodeArt(canvas: HTMLCanvasElement): Promise<Blob> {
  * em JPEG de alta qualidade.
  */
 export async function renderContentArt(input: ContentArtInput): Promise<Blob> {
-  const layout = contentArtLayout(input.idea.format);
+  let layout = contentArtLayout(input.idea.format, { fit: input.idea.photoFit });
   const template = contentTemplate(input.idea.template);
   const text = contentArtText(input);
   const { store } = input;
@@ -575,6 +610,12 @@ export async function renderContentArt(input: ContentArtInput): Promise<Blob> {
     input.idea.photoUrl ? loadImage(input.idea.photoUrl) : Promise.resolve(null),
     store.logoUrl ? loadImage(store.logoUrl) : Promise.resolve(null),
   ]);
+  // Geometria editorial final, com a proporção real da foto.
+  layout = contentArtLayout(input.idea.format, {
+    imageWidth: photo?.naturalWidth,
+    imageHeight: photo?.naturalHeight,
+    fit: input.idea.photoFit,
+  });
 
   // Fundo premium: a própria foto desfocada/escurecida preenche o formato,
   // enquanto a foto principal aparece inteira e nítida dentro da moldura.
@@ -674,11 +715,24 @@ export async function renderContentArt(input: ContentArtInput): Promise<Blob> {
   ctx.strokeStyle = "rgba(179,134,60,.72)";
   ctx.stroke();
 
-  const metrics = tall
-    ? { padX: 48, padTop: 28, padBottom: 24, gap: 12, seal: 34, headline: 64, description: 34, action: 78, footer: 32 }
-    : square
-      ? { padX: 40, padTop: 21, padBottom: 18, gap: 9, seal: 30, headline: 50, description: 29, action: 64, footer: 27 }
-      : { padX: 44, padTop: 26, padBottom: 22, gap: 11, seal: 32, headline: 58, description: 32, action: 72, footer: 30 };
+  // Tipografia proporcional ao painel editorial: quando a foto horizontal
+  // deixa um painel alto no Story/Status, título, descrição e CTA crescem
+  // e o espaço é distribuído, em vez de sobrar fundo morto.
+  const basePanel = tall ? 440 : square ? 314 : 390;
+  const panelScale = Math.min(1.55, Math.max(1, layout.panelHeight / basePanel));
+  const editorial = layout.panelHeight > 700;
+  const metrics = {
+    padX: Math.round((square ? 40 : 46) * Math.min(1.2, panelScale)),
+    padTop: Math.round((square ? 21 : 28) * panelScale),
+    padBottom: Math.round((square ? 18 : 24) * panelScale),
+    gap: Math.round((square ? 9 : 12) * panelScale),
+    seal: Math.round((square ? 30 : 34) * Math.min(1.3, panelScale)),
+    headline: Math.round(Math.min(94, (square ? 50 : tall ? 64 : 58) * panelScale)),
+    description: Math.round(Math.min(46, (square ? 29 : tall ? 34 : 32) * panelScale)),
+    action: Math.round(Math.min(112, (square ? 64 : tall ? 78 : 72) * panelScale)),
+    footer: Math.round((square ? 27 : 32) * Math.min(1.3, panelScale)),
+    sloganBlock: editorial ? 118 : 0,
+  };
   const contentX = panelX + metrics.padX;
   const contentWidth = panelWidth - metrics.padX * 2;
   const innerHeight = layout.panelHeight - metrics.padTop - metrics.padBottom;
@@ -689,11 +743,12 @@ export async function renderContentArt(input: ContentArtInput): Promise<Blob> {
   );
   let descriptionFit = fitFontSize(
     ctx, text.description, contentWidth, metrics.description, 27,
-    (size) => `500 ${size}px ${SANS}`, 2,
+    (size) => `500 ${size}px ${SANS}`, editorial ? 3 : 2,
   );
   const requiredHeight = () => metrics.seal + metrics.gap
     + headlineFit.lines.length * headlineFit.size * 1.04 + metrics.gap
     + descriptionFit.lines.length * descriptionFit.size * 1.28 + metrics.gap
+    + (metrics.sloganBlock ? metrics.sloganBlock + metrics.gap : 0)
     + metrics.action + metrics.gap + metrics.footer;
 
   // Se título e descrição forem longos, reduz a fonte antes de apertar o painel.
@@ -709,14 +764,14 @@ export async function renderContentArt(input: ContentArtInput): Promise<Blob> {
       (size) => `700 ${size}px ${SERIF}`, 2,
     );
   }
-  const extraGap = Math.max(0, Math.min(18, (innerHeight - requiredHeight()) / 4));
+  const extraGap = Math.max(0, Math.min(72, (innerHeight - requiredHeight()) / 5));
   const gap = metrics.gap + extraGap;
 
   let y = panelY + metrics.padTop;
 
   // Linha superior: selo discreto à esquerda, preço em destaque à direita.
   const sealText = "FEITO SOB ENCOMENDA";
-  ctx.font = `800 ${square ? 23 : 25}px ${SANS}`;
+  ctx.font = `800 ${Math.round((square ? 23 : 25) * Math.min(1.3, panelScale))}px ${SANS}`;
   const sealWidth = ctx.measureText(sealText).width + 42;
   ctx.fillStyle = template.chip;
   roundRect(ctx, contentX, y, sealWidth, metrics.seal, metrics.seal / 2);
@@ -726,17 +781,17 @@ export async function renderContentArt(input: ContentArtInput): Promise<Blob> {
   ctx.stroke();
   ctx.fillStyle = template.chipText;
   ctx.textAlign = "center";
-  ctx.fillText(sealText, contentX + sealWidth / 2, y + metrics.seal / 2 + (square ? 8 : 9));
+  ctx.fillText(sealText, contentX + sealWidth / 2, y + metrics.seal / 2 + metrics.seal * 0.27);
 
   if (text.priceLabel) {
-    ctx.font = `900 ${square ? 30 : 34}px ${SANS}`;
+    ctx.font = `900 ${Math.round((square ? 30 : 34) * Math.min(1.3, panelScale))}px ${SANS}`;
     const priceWidth = ctx.measureText(text.priceLabel).width + 48;
     const priceX = contentX + contentWidth - priceWidth;
     ctx.fillStyle = "#b3863c";
     roundRect(ctx, priceX, y - 3, priceWidth, metrics.seal + 6, (metrics.seal + 6) / 2);
     ctx.fill();
     ctx.fillStyle = "#fffaf0";
-    ctx.fillText(text.priceLabel, priceX + priceWidth / 2, y + metrics.seal / 2 + (square ? 10 : 12));
+    ctx.fillText(text.priceLabel, priceX + priceWidth / 2, y + metrics.seal / 2 + metrics.seal * 0.34);
   }
   ctx.textAlign = "left";
   y += metrics.seal + gap;
@@ -758,13 +813,37 @@ export async function renderContentArt(input: ContentArtInput): Promise<Blob> {
   }
   y += gap;
 
+  if (metrics.sloganBlock) {
+    // Bloco editorial dos formatos verticais: divisor dourado + slogan em
+    // destaque, para o painel alto ficar distribuído e premium.
+    const dividerY = y + 10;
+    const dividerGradient = ctx.createLinearGradient(contentX, 0, contentX + contentWidth, 0);
+    dividerGradient.addColorStop(0, "rgba(179,134,60,0)");
+    dividerGradient.addColorStop(0.5, "#b3863c");
+    dividerGradient.addColorStop(1, "rgba(179,134,60,0)");
+    ctx.fillStyle = dividerGradient;
+    ctx.fillRect(contentX, dividerY, contentWidth, 3);
+    if (store.slogan) {
+      ctx.fillStyle = template.text;
+      ctx.font = `italic 600 44px ${SERIF}`;
+      ctx.textAlign = "center";
+      ctx.fillText(
+        truncateToWidth(ctx, `“${store.slogan}”`, contentWidth),
+        contentX + contentWidth / 2,
+        dividerY + 72,
+      );
+      ctx.textAlign = "left";
+    }
+    y += metrics.sloganBlock + gap;
+  }
+
   // Ação: chip de tamanho contido e CTA com espaço real para o texto inteiro.
   let ctaX = contentX;
   let ctaWidth = contentWidth;
   if (text.sizeLabel) {
     const maxSizeWidth = contentWidth * 0.39;
     const sizeFit = fitFontSize(
-      ctx, text.sizeLabel, maxSizeWidth - 40, square ? 24 : 26, 20,
+      ctx, text.sizeLabel, maxSizeWidth - 40, Math.round((square ? 24 : 26) * Math.min(1.35, panelScale)), 20,
       (size) => `800 ${size}px ${SANS}`, 2,
     );
     ctx.font = `800 ${sizeFit.size}px ${SANS}`;
@@ -801,12 +880,12 @@ export async function renderContentArt(input: ContentArtInput): Promise<Blob> {
   // Sem truncar: reduz a fonte e, para CTA personalizado longo, quebra em
   // duas linhas mantendo o número visível.
   const ctaFit = fitFontSize(
-    ctx, text.cta, ctaWidth - 40, square ? 30 : 34, 20,
+    ctx, text.cta, ctaWidth - 40, Math.round((square ? 30 : 34) * Math.min(1.35, panelScale)), 20,
     (size) => `850 ${size}px ${SANS}`, 2,
   );
   ctx.font = `850 ${ctaFit.size}px ${SANS}`;
   const ctaLineHeight = ctaFit.size * 1.08;
-  const phoneSize = square ? 23 : 26;
+  const phoneSize = Math.round((square ? 23 : 26) * Math.min(1.35, panelScale));
   const ctaBlockHeight = ctaFit.lines.length * ctaLineHeight + (phone ? phoneSize * 1.18 : 0);
   let ctaY = y + (metrics.action - ctaBlockHeight) / 2 + ctaFit.size * 0.82;
   for (const line of ctaFit.lines) {
@@ -844,7 +923,7 @@ export async function renderContentArt(input: ContentArtInput): Promise<Blob> {
   const brandText = truncateToWidth(ctx, store.name, contentWidth * 0.42);
   ctx.fillText(brandText, brandX, footerY);
 
-  if (store.slogan) {
+  if (store.slogan && !metrics.sloganBlock) {
     ctx.fillStyle = template.mutedText;
     ctx.font = `italic 600 ${square ? 23 : 26}px ${SERIF}`;
     const slogan = truncateToWidth(ctx, `“${store.slogan}”`, contentWidth * 0.5);

@@ -564,16 +564,32 @@ describe("estúdio de conteúdo Story/Post/WhatsApp", () => {
     expect(studio).toContain("prepareCaption");
     expect(studio).toContain("ensureStandardCaption");
   });
-  it("arte premium mantém moldura ampla, painel fora da foto e logo discreto", () => {
+  it("arte edge-to-edge aproveita o espaço como a referência quadrada", () => {
     for (const format of CONTENT_FORMATS) {
-      const layout = contentArtLayout(format.id);
-      expect(layout.photoVisibleRatio).toBeGreaterThanOrEqual(0.6);
-      expect(layout.photoVisibleRatio).toBeLessThanOrEqual(0.66);
-      expect(layout.photoFrame.y + layout.photoFrame.height).toBeLessThan(layout.panelY);
+      const layout = contentArtLayout(format.id, { imageWidth: 1200, imageHeight: 800 });
+      // Margens mínimas e foto larga quase de ponta a ponta.
+      expect(layout.panelInsetX).toBeLessThanOrEqual(24);
+      expect(layout.photoFrame.width).toBeGreaterThanOrEqual(1032);
+      expect(layout.photoFrame.y).toBeLessThanOrEqual(64);
+      // Foto + painel preenchem o canvas, sem faixa morta entre eles.
+      expect(layout.panelY - (layout.photoFrame.y + layout.photoFrame.height)).toBeLessThanOrEqual(20);
+      expect(layout.panelY + layout.panelHeight + layout.panelBottom).toBe(format.height);
       expect(layout.logoSize / layout.width).toBeLessThanOrEqual(0.07);
       expect(layout.exportWidth).toBe(1620);
       expect(layout.exportHeight).toBe(Math.round(format.height * 1.5));
+      // Foto horizontal inteira e larga, sem banda desfocada grande.
+      const geometry = contentPhotoGeometry({
+        imageWidth: 1200, imageHeight: 800, frame: layout.photoFrame,
+      });
+      expect(geometry.wholePhotoVisible).toBe(true);
+      expect(geometry.width).toBeCloseTo(layout.photoFrame.width, 6);
+      expect(layout.photoFrame.height - geometry.height).toBeLessThanOrEqual(48);
     }
+    // Nos verticais, quem cresce é o painel editorial.
+    expect(contentArtLayout("story-instagram", { imageWidth: 1200, imageHeight: 800 }).panelHeight)
+      .toBeGreaterThan(1000);
+    expect(contentArtLayout("post-instagram", { imageWidth: 1200, imageHeight: 800 }).panelHeight)
+      .toBeGreaterThan(500);
     const studio = readFileSync(new URL("../src/components/ContentStudio.tsx", import.meta.url), "utf8");
     const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
     expect(studio).toContain("studio-preview-logo");
@@ -582,6 +598,8 @@ describe("estúdio de conteúdo Story/Post/WhatsApp", () => {
     expect(studio).toContain("studio-preview-main-photo");
     expect(css).toContain("blur(22px)");
     expect(css).toContain("studio-preview-panel");
+    expect(css).toContain("--art-panel-scale");
+    expect(studio).not.toContain("studio-preview-frame-outline");
   });
 
   it("foto horizontal aparece inteira no automático em todos os formatos", () => {
@@ -591,7 +609,7 @@ describe("estúdio de conteúdo Story/Post/WhatsApp", () => {
     expect(contentPhotoFit("antigo")).toBe("automatico");
 
     for (const format of CONTENT_FORMATS) {
-      const layout = contentArtLayout(format.id);
+      const layout = contentArtLayout(format.id, { imageWidth: 1200, imageHeight: 800 });
       const geometry = contentPhotoGeometry({
         imageWidth: 1200,
         imageHeight: 800,
@@ -610,19 +628,21 @@ describe("estúdio de conteúdo Story/Post/WhatsApp", () => {
       expect(geometry.width).toBeLessThanOrEqual(layout.photoFrame.width + 0.5);
     }
 
-    const status = contentArtLayout("status-whatsapp");
+    const status = contentArtLayout("status-whatsapp", { imageWidth: 1200, imageHeight: 800 });
     const statusGeometry = contentPhotoGeometry({
       imageWidth: 1200,
       imageHeight: 800,
       frame: status.photoFrame,
     });
-    expect(statusGeometry.resolvedFit).toBe("inteira");
+    // Moldura na proporção exata da foto: preenche sem cortar nada.
+    expect(statusGeometry.resolvedFit).toBe("preencher");
+    expect(statusGeometry.wholePhotoVisible).toBe(true);
     expect(statusGeometry.width).toBeCloseTo(status.photoFrame.width, 6);
     expect(statusGeometry.height).toBeCloseTo(status.photoFrame.width / 1.5, 6);
   });
 
   it("automático preenche proporção próxima e respeita zoom/posição", () => {
-    const squareLayout = contentArtLayout("mensagem-whatsapp");
+    const squareLayout = contentArtLayout("mensagem-whatsapp", { imageWidth: 1200, imageHeight: 800 });
     const close = contentPhotoGeometry({
       imageWidth: 1200,
       imageHeight: 800,
@@ -631,16 +651,21 @@ describe("estúdio de conteúdo Story/Post/WhatsApp", () => {
     expect(close.resolvedFit).toBe("preencher");
     expect(close.wholePhotoVisible).toBe(true);
 
+    const verticalLayout = contentArtLayout("story-instagram", {
+      imageWidth: 800, imageHeight: 1200,
+    });
     const vertical = contentPhotoGeometry({
       imageWidth: 800,
       imageHeight: 1200,
-      frame: contentArtLayout("story-instagram").photoFrame,
+      frame: verticalLayout.photoFrame,
     });
     expect(vertical.resolvedFit).toBe("inteira");
     expect(vertical.wholePhotoVisible).toBe(true);
-    expect(vertical.height).toBeCloseTo(contentArtLayout("story-instagram").photoFrame.height, 6);
+    expect(vertical.height).toBeCloseTo(verticalLayout.photoFrame.height, 6);
 
-    const frame = contentArtLayout("status-whatsapp").photoFrame;
+    const frame = contentArtLayout("status-whatsapp", {
+      imageWidth: 1200, imageHeight: 800, fit: "preencher",
+    }).photoFrame;
     const filled = contentPhotoGeometry({
       imageWidth: 1200,
       imageHeight: 800,
